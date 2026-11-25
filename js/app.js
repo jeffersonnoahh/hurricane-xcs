@@ -2241,7 +2241,7 @@ let _insightsPeriod='thisMonth'; // 'thisMonth' | 'last30' | 'all'
 
 function setInsightsPeriod(p,btn){
   _insightsPeriod=p;
-  document.querySelectorAll('.ins-period-btn').forEach(b=>b.classList.remove('active'));
+  document.querySelectorAll('#insPeriodTabs .ins-period-btn').forEach(b=>b.classList.remove('active'));
   if(btn)btn.classList.add('active');
   renderInsights();
 }
@@ -2276,6 +2276,8 @@ function _flatEntries(keys){
 }
 
 function renderInsights(){
+  _paintInsView();
+  if(_insView==='spv'){renderSpvInsights();return;}
   const keys=_insightsKeysForPeriod();
   const entries=_flatEntries(keys);
   const totalOrders=entries.length;
@@ -2475,6 +2477,400 @@ function renderInsights(){
       <td><span class="rc">${fRp(e.revenue||0)}</span></td>
     </tr>`;
   }).join('');
+}
+
+// ══ SALES INSIGHTS · SPV PER BULAN ══
+// Sumber: baris Form Closing (src:'closing') dari KETIGA dashboard — Hurricane (root), Maria (maria/)
+// dan Calvin (calvin/) — karena SPV yang sama ikut jalan dengan sales di ketiga tim (keputusan Jeff
+// 25 Nov 2026: hitung 3 tim, terlihat semua orang). Data Maria/Calvin HANYA DIBACA per bulan
+// (once + cache + batas waktu), tidak pernah ditulis. 1 closing = 1 orderId (bisa beberapa baris produk).
+// Akun channel (Shopee/Tokopedia/TikTok): closing TANPA SPV tidak dihitung (bukan pembanding yang adil);
+// closing channel yang MEMBAWA SPV tetap dihitung ke SPV itu (10 closing Nov 2026, ±Rp73jt).
+// Pembanding "± rata-rata" = closing TEST DRIVE tanpa SPV, karena closing bersama SPV hampir selalu
+// test drive sedangkan "Tanpa SPV" kebanyakan langsung order (tiket lebih kecil) — membandingkan
+// keduanya mengukur tipe order, bukan SPV. Baris form lama / Quick Add (tanpa src:'closing') tidak
+// punya SPV → hanya disebut (jumlah + Rp) di catatan kaki.
+let _insView='main';
+try{if(localStorage.getItem('hx-ins-view')==='spv')_insView='spv';}catch(e){}
+const _SPV_START='2026-11';                    // Form Closing (yang mencatat SPV) mulai 6 Nov 2026
+const _SPV_TANPA='Tanpa SPV';
+const _SPV_TD='__td';                          // grup turunan: closing test drive tanpa SPV (pembanding)
+const _SPV_TIMEOUT=12000;                      // once() tidak pernah gagal saat offline — beri batas sendiri
+// sama dengan DEF_SPV di js/closing.js (dipakai kalau config/closing/spv kosong) — ubah bersama
+const _SPV_DEF=['Devin','Agunk','Dimas','Willy','Roma','Purwandi','Eko','Harris'];
+const _SPV_ORGS=[{k:'hurricane',n:'Hurricane',s:'H',c:'#f5c518'},{k:'maria',n:'Maria',s:'M',c:'#ff6fae'},{k:'calvin',n:'Calvin',s:'C',c:'#40c4ff'}];
+const _SPV_MON=['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+const _spvSt={month:'',org:'all',open:''};
+const _spvCache={},_spvBusy={};
+let _spvCfg={at:0,busy:false,lists:null},_spvRT=0,_spvFocusNext=null;
+
+function setInsightsView(v){
+  _insView=v==='spv'?'spv':'main';
+  try{localStorage.setItem('hx-ins-view',_insView);}catch(e){}
+  renderInsights();
+}
+function _paintInsView(){
+  const spv=_insView==='spv',g=id=>document.getElementById(id);
+  if(g('insMain'))g('insMain').style.display=spv?'none':'';
+  if(g('insSpv'))g('insSpv').style.display=spv?'':'none';
+  if(g('insPeriodTabs'))g('insPeriodTabs').style.display=spv?'none':'';
+  if(g('insSubtitle'))g('insSubtitle').textContent=spv?'SPV per bulan · Hurricane + Maria + Calvin':'Upsell · Cross-sell · Repeat order analytics';
+  document.querySelectorAll('.ins-view-btn').forEach(b=>b.classList.toggle('active',b.dataset.iv===_insView));
+}
+
+function _spvYm(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');}
+function _spvShift(ym,n){const a=ym.split('-').map(Number);return _spvYm(new Date(a[0],a[1]-1+n,1));}
+function _spvLbl(ym,short){const a=ym.split('-');return _SPV_MON[+a[1]-1]+(short?" '"+a[0].slice(2):' '+a[0]);}
+// bulan yang bisa dipilih: bulan pertama yang punya closing (≥ Nov 2026) s/d bulan ini — terbaru dulu
+function _spvMonths(){
+  const now=_spvYm(new Date());let first=now;
+  Object.keys(allData||{}).forEach(k=>{
+    const ym=k.slice(0,7);
+    if(/^\d{4}-\d{2}$/.test(ym)&&ym>=_SPV_START&&ym<first&&(allData[k]||[]).some(e=>e&&e.src==='closing'))first=ym;
+  });
+  const out=[];for(let ym=now;ym>=first&&out.length<36;ym=_spvShift(ym,-1))out.push(ym);
+  return out;
+}
+function _spvName(v){
+  const s=String(v==null?'':v).replace(/\s+/g,' ').trim();
+  return !s||s==='-'||s.toLowerCase()==='tanpa spv'?_SPV_TANPA:s;
+}
+function _spvIsChannel(sp){const s=String(sp||'').trim().toLowerCase();return _WARN_EXCLUDE.some(x=>x.toLowerCase()===s);}
+function _spvNeed(org){return org==='all'?['maria','calvin']:org==='hurricane'?[]:[org];}
+function _spvRerender(){
+  clearTimeout(_spvRT);
+  _spvRT=setTimeout(()=>{
+    const pg=document.getElementById('page-insights');
+    if(_insView==='spv'&&pg&&pg.classList.contains('active')){try{renderSpvInsights();}catch(e){console.warn('[spv]',e);}}
+  },60);
+}
+// umur cache: bulan ini 5 mnt; bulan yang selesai > 8 hari lalu tidak berubah lagi (closing hanya bisa
+// dicatat s/d 7 hari ke belakang) → disimpan selama halaman terbuka; selain itu 10 mnt.
+function _spvTtl(ym){
+  const now=new Date();
+  if(ym===_spvYm(now))return 300e3;
+  const a=ym.split('-').map(Number);
+  return now-new Date(a[0],a[1],1)>8*864e5?Infinity:600e3;
+}
+// baca maria/ atau calvin/ scores untuk satu bulan (tidak pernah menulis). Gagal / tidak dijawab dalam
+// 12 dtk → ditandai gagal (data lama tetap dipakai kalau ada); jawaban yang terlambat tetap disimpan.
+function _spvFetch(org,ym,force){
+  const key=org+'|'+ym,c=_spvCache[key],now=Date.now();
+  if(!window.db||_spvBusy[key])return c;
+  const ttl=c&&c.err?30e3:_spvTtl(ym);
+  if(c&&!force&&now-c.at<ttl)return c;
+  const me=_spvBusy[key]=now;
+  const fail=()=>{_spvCache[key]={rows:c&&c.rows?c.rows:null,at:Date.now(),err:1};};
+  const t=setTimeout(()=>{if(_spvBusy[key]===me){delete _spvBusy[key];fail();_spvRerender();}},_SPV_TIMEOUT);
+  let q;
+  try{q=window.db.ref(org+'/scores').orderByKey().startAt(ym+'-01').endAt(ym+'-31').once('value');}
+  catch(e){q=Promise.reject(e);}
+  q.then(snap=>{
+    const v=snap.val()||{},rows=[];
+    Object.keys(v).forEach(k=>{
+      const day=v[k];
+      (Array.isArray(day)?day:Object.values(day||{})).forEach(e=>{if(e&&typeof e==='object')rows.push(Object.assign({},e,{_date:k}));});
+    });
+    _spvCache[key]={rows,at:Date.now()};
+  },err=>{
+    console.warn('[spv] '+org+' '+ym,err);
+    if(_spvBusy[key]===me)fail();
+  }).then(()=>{clearTimeout(t);if(_spvBusy[key]===me)delete _spvBusy[key];_spvRerender();});
+  return c;
+}
+// daftar SPV terdaftar per dashboard (untuk menampilkan SPV yang belum punya closing bulan ini)
+function _spvCfgLoad(){
+  if(!window.db||_spvCfg.busy||(_spvCfg.lists&&Date.now()-_spvCfg.at<600e3))return;
+  _spvCfg.busy=true;
+  const paths=[['hurricane','config/closing/spv'],['maria','maria/config/closing/spv'],['calvin','calvin/config/closing/spv']];
+  const one=([o,p])=>new Promise(res=>{
+    const t=setTimeout(()=>res([o,undefined]),_SPV_TIMEOUT);
+    window.db.ref(p).once('value').then(s=>{clearTimeout(t);res([o,s.val()]);},()=>{clearTimeout(t);res([o,undefined]);});
+  });
+  Promise.all(paths.map(one)).then(res=>{
+    const lists={};
+    res.forEach(([o,v])=>{
+      const arr=Array.isArray(v)?v:(v&&typeof v==='object'?Object.values(v):null);
+      const clean=arr?arr.map(_spvName).filter(n=>n!==_SPV_TANPA):[];
+      lists[o]=clean.length?clean:(v===undefined?[]:_SPV_DEF.slice());
+    });
+    _spvCfg={at:Date.now(),busy:false,lists};
+    _spvRerender();
+  });
+}
+// baris bulan ym untuk tim yang dipilih + status muat Maria/Calvin (yang tidak dipilih tidak dibaca)
+function _spvCollect(ym,org){
+  const rows=[],st={};
+  if(org==='all'||org==='hurricane')Object.keys(allData||{}).forEach(k=>{
+    if(k.slice(0,7)===ym)(allData[k]||[]).forEach(e=>{if(e&&typeof e==='object')rows.push(Object.assign({},e,{_date:k,_org:'hurricane'}));});
+  });
+  _spvNeed(org).forEach(o=>{
+    const c=_spvFetch(o,ym);
+    if(c&&c.rows){c.rows.forEach(e=>rows.push(Object.assign({},e,{_org:o})));st[o]=c.err?'stale':'ok';}
+    else st[o]=!window.db?'off':(c&&c.err)?'err':'loading';
+  });
+  return {rows,st};
+}
+function _spvNewG(name){return {name,n:0,rev:0,units:0,up:0,cr:0,rp:0,ch:0,td:0,tdRev:0,tdUp:0,sp:{},org:{hurricane:{n:0,rev:0},maria:{n:0,rev:0},calvin:{n:0,rev:0}},prod:{},list:[]};}
+function _spvAdd(g,o){
+  g.n++;g.rev+=o.rev;g.units+=o.units;
+  if(o.up)g.up++;if(o.cr)g.cr++;if(o.rp)g.rp++;if(o.ch)g.ch++;
+  if(o.test==='ya'){g.td++;g.tdRev+=o.rev;if(o.up)g.tdUp++;}
+  const sk=o.org+'|'+o.sp,s=g.sp[sk]||(g.sp[sk]={sp:o.sp,org:o.org,n:0,rev:0,ya:{n:0,rev:0},tidak:{n:0,rev:0}});
+  s.n++;s.rev+=o.rev;const tk=o.test==='ya'?'ya':'tidak';s[tk].n++;s[tk].rev+=o.rev;
+  g.org[o.org].n++;g.org[o.org].rev+=o.rev;
+  o.prods.forEach(p=>{const q=g.prod[p.prod]||(g.prod[p.prod]={prod:p.prod,units:0,rev:0});q.units+=p.units;q.rev+=p.rev;});
+  g.list.push(o);
+}
+function _spvAgg(rows,org){
+  const orders={},chan={},legacy={hurricane:{n:0,rev:0},maria:{n:0,rev:0},calvin:{n:0,rev:0}};
+  rows.forEach(e=>{
+    if(org!=='all'&&e._org!==org)return;
+    const isCh=_spvIsChannel(e.sp);
+    if(e.src!=='closing'){if(!isCh){legacy[e._org].n++;legacy[e._org].rev+=+e.revenue||0;}return;}
+    const id=e._org+'|'+(e.orderId||('?'+e._date+'|'+e.sp+'|'+(e.custKey||'')+'|'+(e.ts||'')));
+    if(isCh&&_spvName(e.spv)===_SPV_TANPA){chan[id]=1;return;}   // channel tanpa SPV: bukan pembanding
+    let o=orders[id];
+    if(!o)o=orders[id]={id,org:e._org,date:e._date,sp:String(e.sp||'—'),team:e.team||'',spv:_spvName(e.spv),rev:0,units:0,prods:[],
+      tested:Array.isArray(e.tested)?e.tested.filter(Boolean):[],test:'',up:false,cr:false,rp:false,ch:isCh,ts:+e.ts||0};
+    const u=+e.units||1,r=+e.revenue||0;
+    o.rev+=r;o.units+=u;o.prods.push({prod:e.prod||'—',units:u,rev:r,addon:!!e.addon});
+    if(e.test==='ya')o.test='ya';else if(!o.test&&e.test)o.test=e.test;
+    if(_hasTag(e,'upsell'))o.up=true;
+    if(_hasTag(e,'cross'))o.cr=true;
+    if(_hasTag(e,'repeat'))o.rp=true;
+    if(+e.ts&&(!o.ts||+e.ts<o.ts))o.ts=+e.ts;
+  });
+  const by={};
+  Object.values(orders).forEach(o=>{
+    const k=o.spv.toLowerCase();
+    _spvAdd(by[k]||(by[k]=_spvNewG(o.spv)),o);
+    if(k==='tanpa spv'&&o.test==='ya')_spvAdd(by[_SPV_TD]||(by[_SPV_TD]=_spvNewG('Tanpa SPV · test drive')),o);
+  });
+  return {by,legacy,chan:Object.keys(chan).length,chSpv:Object.values(orders).filter(o=>o.ch).length};
+}
+// fokus keyboard bertahan setelah render ulang (innerHTML mengganti semua elemen)
+function _spvFocusSel(box){
+  const a=document.activeElement;if(!a||!box.contains(a)||!a.dataset)return null;
+  const d=a.dataset,q=v=>window.CSS&&CSS.escape?CSS.escape(v):String(v).replace(/["\\]/g,'\\$&');
+  if(d.spv!=null)return '[data-spv="'+q(d.spv)+'"]';
+  if(d.spvM)return '[data-spv-m="'+q(d.spvM)+'"]';
+  if(d.spvO)return '[data-spv-o="'+q(d.spvO)+'"]';
+  if(d.spvRetry)return '[data-spv-retry]';
+  if(d.spvX)return '[data-spv-x]';
+  return null;
+}
+function _spvPaint(box,h,keep,fsel){
+  box.innerHTML=h;
+  box.querySelectorAll('[data-keep]').forEach(n=>{if(keep[n.dataset.keep])n.scrollLeft=keep[n.dataset.keep];});
+  const sel=_spvFocusNext||fsel;_spvFocusNext=null;
+  const n=sel&&box.querySelector(sel);
+  if(n)try{n.focus({preventScroll:true});}catch(e){}
+}
+
+function renderSpvInsights(){
+  const box=document.getElementById('insSpv');if(!box)return;
+  _spvBind(box);_spvCfgLoad();
+  const months=_spvMonths();
+  if(!months.includes(_spvSt.month))_spvSt.month=months[0];
+  const ym=_spvSt.month,org=_spvSt.org;
+  const pct=(a,b)=>b>0?Math.round(a/b*100):0;
+  const esc=_htmlEsc;
+  const orgOf=k=>_SPV_ORGS.find(o=>o.k===k)||_SPV_ORGS[0];
+  const orgLbl=org==='all'?'Semua tim':orgOf(org).n;
+  // posisi gulir + fokus dipertahankan saat data baru masuk / render ulang
+  const keep={};box.querySelectorAll('[data-keep]').forEach(n=>{keep[n.dataset.keep]=n.scrollLeft;});
+  const fsel=_spvFocusSel(box);
+
+  const cur=_spvCollect(ym,org);
+  const need=_spvNeed(org);
+  const loading=need.filter(o=>cur.st[o]==='loading');
+  const failed=need.filter(o=>cur.st[o]==='err'||cur.st[o]==='off');
+
+  let h='<div class="spv-ctl">'+
+    '<div class="spv-chips" data-keep="m" role="group" aria-label="Bulan">'+months.map(m=>`<button type="button" class="spv-chip${m===ym?' on':''}" data-spv-m="${m}" aria-pressed="${m===ym}">${_spvLbl(m)}</button>`).join('')+'</div>'+
+    '<div class="spv-chips" data-keep="o" role="group" aria-label="Tim">'+[{k:'all',n:'Semua tim'}].concat(_SPV_ORGS).map(o=>`<button type="button" class="spv-chip${o.k===org?' on':''}" data-spv-o="${o.k}" aria-pressed="${o.k===org}">${o.c?`<span class="spv-dot" style="background:${o.c}"></span>`:''}${o.n}</button>`).join('')+'</div>'+
+  '</div>';
+
+  if(loading.length){   // paling lama _SPV_TIMEOUT, lalu tampil dengan banner merah
+    _spvPaint(box,h+`<div class="spv-loading">Memuat data ${loading.map(o=>orgOf(o).n).join(' & ')} — ${_spvLbl(ym)}…</div>`,keep,fsel);
+    return;
+  }
+  if(failed.length){
+    h+=`<div class="spv-banner">Data ${failed.map(o=>orgOf(o).n).join(' & ')} gagal dimuat — angka di bawah <b>belum termasuk</b> tim itu. <button type="button" class="spv-retry" data-spv-retry="1">Coba lagi</button></div>`;
+  }
+
+  const A=_spvAgg(cur.rows,org);
+  const base=A.by['tanpa spv']||null,BT=A.by[_SPV_TD]||null;
+  // SPV terdaftar di dashboard yang dipilih (ikut tampil walau belum ada closing)
+  const reg=[];
+  if(_spvCfg.lists)(org==='all'?['hurricane','maria','calvin']:[org]).forEach(o=>(_spvCfg.lists[o]||[]).forEach(n=>{if(!reg.some(x=>x.toLowerCase()===n.toLowerCase()))reg.push(n);}));
+  else _SPV_DEF.forEach(n=>reg.push(n));
+  reg.forEach(n=>{
+    const k=n.toLowerCase();
+    if(k===_SPV_TD)return;
+    if(!A.by[k])A.by[k]=Object.assign(_spvNewG(n),{_reg:1});
+    else A.by[k].name=n;   // ejaan resmi dari daftar SPV
+  });
+  const spvs=Object.keys(A.by).filter(k=>k!=='tanpa spv'&&k!==_SPV_TD).map(k=>Object.assign({k},A.by[k]))
+    .sort((a,b)=>b.rev-a.rev||b.n-a.n||a.name.localeCompare(b.name));
+  const S=spvs.reduce((t,g)=>{t.n+=g.n;t.rev+=g.rev;t.up+=g.up;t.cr+=g.cr;t.rp+=g.rp;t.td+=g.td;t.tdRev+=g.tdRev;t.tdUp+=g.tdUp;return t;},{n:0,rev:0,up:0,cr:0,rp:0,td:0,tdRev:0,tdUp:0});
+  const B=base||_spvNewG(_SPV_TANPA),T=BT||_spvNewG('');
+  const totN=S.n+B.n,totRev=S.rev+B.rev;
+  const avgT=T.n?T.rev/T.n:0;                       // pembanding: rata-rata closing test drive tanpa SPV
+  const small=n=>n>0&&n<5?' spv-small':'';
+  // ±% rata-rata closing test drive vs pembanding; pudar kalau salah satu sisi < 5 closing
+  const delta=(a,an,b,bn)=>{
+    if(!an||!bn||!a||!b)return '';
+    const d=Math.round((a/b-1)*100);
+    return `<span class="${d>=0?'spv-up':'spv-dn'}${an<5||bn<5?' spv-small':''}">${d>=0?'+':'−'}${Math.abs(d)}%</span>`;
+  };
+  const active=spvs.filter(g=>g.n>0);
+  const tdAvgS=S.td?S.tdRev/S.td:0;
+
+  // KPI
+  h+='<div class="ins-kpi-row spv-kpis">'+
+    `<div class="ins-kpi-card"><div class="ins-kpi-lbl">Closing dengan SPV</div><div class="ins-kpi-val">${S.n}</div><div class="ins-kpi-sub">${pct(S.n,totN)}% dari ${totN} closing Form Closing</div></div>`+
+    `<div class="ins-kpi-card"><div class="ins-kpi-lbl">Omzet dengan SPV</div><div class="ins-kpi-val" style="font-size:22px">${fRp(S.rev)}</div><div class="ins-kpi-sub">${pct(S.rev,totRev)}% dari ${fRp(totRev)} omzet Form Closing</div></div>`+
+    `<div class="ins-kpi-card"><div class="ins-kpi-lbl">Rata-rata closing test drive</div><div class="ins-kpi-val" style="font-size:22px">${S.td?fRp(Math.round(tdAvgS)):'—'}</div><div class="ins-kpi-sub">${T.n?`tanpa SPV ${fRp(Math.round(avgT))} (${T.n} closing) ${delta(tdAvgS,S.td,avgT,T.n)}`:'belum ada pembanding tanpa SPV'}</div></div>`+
+    `<div class="ins-kpi-card"><div class="ins-kpi-lbl">Upsell rate (test drive)</div><div class="ins-kpi-val">${S.td?pct(S.tdUp,S.td)+'<span class="u">%</span>':'—'}</div><div class="ins-kpi-sub">${T.n?`<span class="${S.td<5||T.n<5?'spv-small':''}">tanpa SPV ${pct(T.up,T.n)}% (${T.n} closing)</span>`:'belum ada pembanding tanpa SPV'}</div></div>`+
+    `<div class="ins-kpi-card"><div class="ins-kpi-lbl">SPV aktif</div><div class="ins-kpi-val">${active.length}<span class="u"> / ${spvs.length}</span></div><div class="ins-kpi-sub">${active.length?'teratas: '+esc(active[0].name):'belum ada closing'}</div></div>`+
+  '</div>';
+
+  // Tabel ranking
+  const rate=(a,n)=>n?`${pct(a,n)}%<span class="spv-sub">${a} closing</span>`:'—';
+  const teams=g=>_SPV_ORGS.filter(o=>g.org[o.k].n>0).map(o=>`<span class="spv-pill" style="color:${o.c}" title="${o.n}: ${g.org[o.k].n} closing · ${fFull(Math.round(g.org[o.k].rev))}">${o.s} ${g.org[o.k].n}</span>`).join('')||'—';
+  const row=(g,i,cls)=>{
+    const avg=g.n?g.rev/g.n:0,open=_spvSt.open===g.k,isBase=cls==='base';
+    const sub=g.k===_SPV_TD?'pembanding untuk ± rata-rata':g.n?`${pct(g.td,g.n)}% test drive · ${g.units} unit${g.ch?` · ${g.ch} via channel`:''}`:'belum ada closing';
+    const d=!isBase&&g.n?delta(g.td?g.tdRev/g.td:0,g.td,avgT,T.n):'';
+    return `<tr class="${cls||''}${open?' on':''}" data-spv="${esc(g.k)}" tabindex="0" role="button" aria-expanded="${open}">
+      <td>${i==null?'':`<span class="med ${rcl(i)}">${md(i)}</span>`}</td>
+      <td><b class="spv-nm">${esc(g.name)}</b><span class="spv-sub${isBase?'':small(g.n)}">${sub}</span></td>
+      <td><span class="nb">${g.n}</span></td>
+      <td><span class="rc">${fRp(Math.round(g.rev))}</span>${g.k===_SPV_TD?'':`<span class="spv-sub">${pct(g.rev,totRev)}% dari total</span>`}</td>
+      <td>${g.n?fRp(Math.round(avg)):'—'}${d?`<span class="spv-sub">${d} vs tanpa SPV</span>`:''}</td>
+      <td class="spv-r${small(g.n)}" style="color:#ff6b1a">${rate(g.up,g.n)}</td>
+      <td class="spv-r${small(g.n)}" style="color:#7c4dff">${rate(g.cr,g.n)}</td>
+      <td class="spv-r${small(g.n)}" style="color:#00e676">${rate(g.rp,g.n)}</td>
+      <td><span class="nb">${Object.keys(g.sp||{}).length||'—'}</span></td>
+      <td>${teams(g)}</td>
+    </tr>`;
+  };
+  let ri=0;
+  const body=active.map(g=>row(g,ri++)).join('')+
+    spvs.filter(g=>!g.n).map(g=>row(g,null,'zero')).join('')+
+    (base?row(Object.assign({k:'tanpa spv'},base),null,'base'):'')+
+    (BT?row(Object.assign({k:_SPV_TD},BT),null,'base'):'')+
+    `<tr class="tot"><td></td><td><b>Total Form Closing</b><span class="spv-sub">${orgLbl} · ${_spvLbl(ym)}</span></td><td><span class="nb">${totN}</span></td><td><span class="rc">${fRp(Math.round(totRev))}</span></td><td>${totN?fRp(Math.round(totRev/totN)):'—'}</td>`+
+    `<td class="spv-r" style="color:#ff6b1a">${rate(S.up+B.up,totN)}</td><td class="spv-r" style="color:#7c4dff">${rate(S.cr+B.cr,totN)}</td><td class="spv-r" style="color:#00e676">${rate(S.rp+B.rp,totN)}</td><td></td><td></td></tr>`;
+  h+=`<div class="sl">Ranking SPV — ${_spvLbl(ym)} · ${orgLbl}</div>`+
+    `<div class="spv-hint">Ketuk nama SPV untuk melihat sales yang didampingi, produk, dan daftar closing-nya.</div>`+
+    `<div class="tw spv-tw" data-keep="t"><table class="spv-tbl"><thead><tr><th>#</th><th>SPV</th><th>Closing</th><th>Omzet</th><th>Rata-rata / closing</th><th>Upsell</th><th>Cross</th><th>Repeat</th><th>Sales</th><th>Tim</th></tr></thead><tbody>${totN||spvs.length?body:'<tr><td colspan="10" style="text-align:center;color:#404065;padding:20px;">Belum ada closing bulan ini</td></tr>'}</tbody></table></div>`;
+
+  // Detail SPV yang dibuka
+  const og=!_spvSt.open?null:_spvSt.open==='tanpa spv'?(base&&Object.assign({k:'tanpa spv'},base)):_spvSt.open===_SPV_TD?(BT&&Object.assign({k:_SPV_TD},BT)):spvs.find(g=>g.k===_spvSt.open);
+  if(_spvSt.open&&!og)_spvSt.open='';
+  if(og)h+=_spvDetail(og,ym,orgLbl,base,esc);
+
+  // Tren per bulan (≤ 6 bulan sampai bulan terpilih)
+  h+=_spvTrend(months,ym,org,esc);
+
+  // Catatan kaki — apa yang dibandingkan dan apa yang TIDAK dihitung
+  const lg=_SPV_ORGS.filter(o=>A.legacy[o.k].n>0).map(o=>`${o.n} ${A.legacy[o.k].n} penjualan (${fRp(Math.round(A.legacy[o.k].rev))})`);
+  h+=`<div class="spv-foot">Dihitung dari Form Closing: 1 closing = 1 ID transaksi (bisa beberapa produk). `+
+    `“± vs tanpa SPV” membandingkan rata-rata closing test drive bersama SPV dengan closing test drive tanpa SPV — closing langsung order hampir tidak pernah membawa SPV dan tiketnya lebih kecil, jadi tidak dipakai sebagai pembanding.`+
+    (A.chan?` ${A.chan} closing akun channel (Shopee/Tokopedia/TikTok) tanpa SPV tidak dihitung.`:'')+
+    (A.chSpv?` ${A.chSpv} closing akun channel yang membawa SPV dihitung ke SPV-nya.`:'')+
+    (lg.length?` Penjualan lewat Quick Add / form lama tidak punya data SPV dan tidak dihitung: ${lg.join(' · ')}.`:'')+
+    ` Angka dari kurang dari 5 closing ditampilkan pudar (sampel kecil).</div>`;
+
+  _spvPaint(box,h,keep,fsel);
+}
+
+function _spvDetail(g,ym,orgLbl,base,esc){
+  const orgOf=k=>_SPV_ORGS.find(o=>o.k===k)||_SPV_ORGS[0];
+  const badge=k=>{const o=orgOf(k);return `<span class="spv-pill" style="color:${o.c}">${o.s}</span>`;};
+  const sellers=Object.values(g.sp).sort((a,b)=>b.rev-a.rev||b.n-a.n);
+  const prods=Object.values(g.prod).sort((a,b)=>b.rev-a.rev||b.units-a.units);
+  // pembanding sales yang sama: tiap closing bersama SPV dibandingkan dengan closing TANPA SPV dari
+  // sales yang sama DAN tipe order yang sama (test drive vs test drive, langsung vs langsung), min 2
+  let cmp='';
+  if(g.k!=='tanpa spv'&&g.k!==_SPV_TD){
+    let a=0,b=0,c=0;const who={};
+    g.list.forEach(o=>{
+      const s=base&&base.sp[o.org+'|'+o.sp],t=s&&s[o.test==='ya'?'ya':'tidak'];
+      if(t&&t.n>=2){a+=o.rev;b+=t.rev/t.n;c++;who[o.org+'|'+o.sp+'|'+(o.test==='ya'?'ya':'tidak')]=t.n;}
+    });
+    const bn=Object.values(who).reduce((x,y)=>x+y,0),ns=new Set(Object.keys(who).map(k=>k.split('|').slice(0,2).join('|'))).size;
+    if(c){
+      const d=Math.round((a/b-1)*100);
+      cmp=`<div class="spv-fair${c<5?' spv-small':''}">Dibanding sales yang sama tanpa SPV (tipe order sama, ${ns} sales): ${c} closing bersama ${esc(g.name)} rata-rata <b>${fRp(Math.round(a/c))}</b> · ${bn} closing mereka tanpa SPV rata-rata <b>${fRp(Math.round(b/c))}</b> <span class="${d>=0?'spv-up':'spv-dn'}">${d>=0?'+':'−'}${Math.abs(d)}%</span></div>`;
+    }else cmp=`<div class="spv-fair spv-small">Belum cukup data pembanding: belum ada sales yang punya ≥2 closing tanpa SPV dengan tipe order yang sama bulan ini.</div>`;
+  }
+  const list=g.list.slice().sort((a,b)=>b.date.localeCompare(a.date)||b.ts-a.ts);
+  const CAP=60;
+  const tag=(on,cls,l)=>on?`<span class="ins-tag ${cls}">${l}</span>`:'';
+  const rowsH=list.slice(0,CAP).map(o=>{
+    const closed=o.prods.map(p=>esc(p.prod)+(p.units>1?' ×'+p.units:'')).join(', ');
+    const tested=o.test==='ya'?(o.tested.length?o.tested.map(esc).join(', '):'test drive'):'langsung order';
+    const d=new Date(o.date+'T00:00:00');
+    return `<tr><td><span class="nb">${d.getDate()} ${_SPV_MON[d.getMonth()]}</span></td><td>${badge(o.org)}</td><td><span class="nb" style="color:#e8e8f8">${esc(o.sp)}</span>${o.ch?'<span class="spv-sub">akun channel</span>':''}</td>`+
+      `<td><span class="spv-sub" style="margin:0">${tested} →</span>${closed}</td><td>${tag(o.up,'upsell','Upsell')}${tag(o.cr,'cross','Cross')}${tag(o.rp,'repeat','Repeat')}</td><td><span class="rc">${fRp(Math.round(o.rev))}</span></td></tr>`;
+  }).join('');
+  const mini=(arr,f)=>arr.length?arr.map(f).join(''):'<div class="ins-lb-empty">—</div>';
+  return `<div class="ins-panel spv-det" id="spvDetail">
+    <div class="spv-det-hd"><div><div class="ins-pt">${esc(g.name)}</div><div class="spv-sub" style="margin-top:4px">${_spvLbl(ym)} · ${orgLbl} · ${g.n} closing · ${fRp(Math.round(g.rev))} · ${g.units} unit · ${g.n?Math.round(g.td/g.n*100):0}% test drive</div></div>
+      <button type="button" class="spv-x" data-spv-x="1" aria-label="Tutup">✕</button></div>
+    ${cmp}
+    <div class="spv-det-grid">
+      <div><div class="spv-det-t">Sales yang didampingi (${sellers.length})</div>${mini(sellers,s=>`<div class="spv-mini">${badge(s.org)}<span class="spv-mini-n">${esc(s.sp)}</span><span>${s.n}×</span><span class="rc">${fRp(Math.round(s.rev))}</span></div>`)}</div>
+      <div><div class="spv-det-t">Produk closing (${prods.length})</div>${mini(prods,p=>`<div class="spv-mini"><span class="spv-mini-n">${esc(p.prod)}</span><span>${p.units} unit</span><span class="rc">${fRp(Math.round(p.rev))}</span></div>`)}</div>
+    </div>
+    <div class="spv-det-t" style="margin-top:14px">Daftar closing${list.length>CAP?` (${CAP} terbaru dari ${list.length})`:` (${list.length})`}</div>
+    <div class="tw spv-tw" data-keep="d"><table class="spv-list"><thead><tr><th>Tgl</th><th>Tim</th><th>Sales</th><th>Test drive → Closing</th><th>Tag</th><th>Omzet</th></tr></thead><tbody>${rowsH||'<tr><td colspan="6" style="text-align:center;color:#404065;padding:16px;">Belum ada closing</td></tr>'}</tbody></table></div>
+  </div>`;
+}
+
+function _spvTrend(months,ym,org,esc){
+  const win=months.filter(m=>m<=ym).slice(0,6).reverse();   // lama → baru, maks 6
+  if(win.length<2)return `<div class="sl">Tren per bulan</div><div class="spv-hint" style="margin-bottom:18px">Tren muncul setelah ada 2 bulan data SPV (data SPV mulai ${_spvLbl(months[months.length-1])}).</div>`;
+  const per={},bad={};let wait=false;
+  win.forEach(m=>{
+    const c=_spvCollect(m,org);
+    _spvNeed(org).forEach(o=>{if(c.st[o]==='loading')wait=true;else if(c.st[o]==='err'||c.st[o]==='off')bad[m]=1;});
+    per[m]=_spvAgg(c.rows,org).by;
+  });
+  const names={};
+  win.forEach(m=>Object.keys(per[m]).forEach(k=>{if(k!=='tanpa spv'&&k!==_SPV_TD&&per[m][k].n)names[k]=per[m][k].name;}));
+  const sel=per[ym]||{};
+  const keys=Object.keys(names).sort((a,b)=>((sel[b]||{}).rev||0)-((sel[a]||{}).rev||0)||a.localeCompare(b));
+  const cell=g=>g&&g.n?`<span class="rc">${fRp(Math.round(g.rev))}</span><span class="spv-sub">${g.n} closing</span>`:'<span style="color:#404065">—</span>';
+  const cc=m=>m===ym?' class="spv-cur"':'';
+  const head=win.map(m=>`<th${cc(m)}>${_spvLbl(m,true)}${bad[m]?' *':''}</th>`).join('');
+  const rows=keys.map(k=>`<tr><td><b class="spv-nm">${esc(names[k])}</b></td>${win.map(m=>`<td${cc(m)}>${cell(per[m][k])}</td>`).join('')}</tr>`).join('')+
+    `<tr class="base"><td>Tanpa SPV</td>${win.map(m=>`<td${cc(m)}>${cell(per[m]['tanpa spv'])}</td>`).join('')}</tr>`;
+  const badM=Object.keys(bad);
+  return `<div class="sl">Tren per bulan${wait?' <span class="spv-sub" style="display:inline;margin-left:6px">memuat…</span>':''}</div>`+
+    `<div class="tw spv-tw" data-keep="r" style="margin-bottom:${badM.length?6:12}px"><table class="spv-trend"><thead><tr><th>SPV</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`+
+    (badM.length?`<div class="spv-hint" style="margin:0 2px 12px">* ${badM.map(m=>_spvLbl(m)).join(', ')}: data Maria/Calvin gagal dimuat — belum lengkap.</div>`:'');
+}
+
+function _spvBind(box){
+  if(box.__spvB)return;box.__spvB=1;
+  const act=t=>{
+    let scroll=false;
+    if(t.dataset.spvM){_spvSt.month=t.dataset.spvM;_spvSt.open='';}
+    else if(t.dataset.spvO){_spvSt.org=t.dataset.spvO;}
+    else if(t.dataset.spvX){const k=_spvSt.open;_spvSt.open='';if(k)_spvFocusNext='[data-spv="'+(window.CSS&&CSS.escape?CSS.escape(k):k)+'"]';}
+    else if(t.dataset.spvRetry){_spvNeed(_spvSt.org).forEach(o=>_spvFetch(o,_spvSt.month,true));}
+    else if(t.dataset.spv!=null){_spvSt.open=_spvSt.open===t.dataset.spv?'':t.dataset.spv;scroll=!!_spvSt.open;}
+    renderSpvInsights();
+    if(scroll){const d=document.getElementById('spvDetail');if(d&&d.scrollIntoView)d.scrollIntoView({block:'nearest',behavior:'smooth'});}
+  };
+  const pick=ev=>{const t=ev.target.closest('[data-spv-m],[data-spv-o],[data-spv-x],[data-spv-retry],[data-spv]');return t&&box.contains(t)?t:null;};
+  box.addEventListener('click',ev=>{const t=pick(ev);if(t)act(t);});
+  box.addEventListener('keydown',ev=>{if(ev.key!=='Enter'&&ev.key!==' ')return;const t=pick(ev);if(t&&t.tagName==='TR'){ev.preventDefault();act(t);}});
 }
 
 // ══ PERFORMANCE WARNING ══

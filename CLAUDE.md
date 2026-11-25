@@ -118,6 +118,16 @@ One input per closing: customer (full name + last 4 WA digits, both required) ·
 - **No full repaint on `change`/blur** of text/date inputs — WebKit swallows the next tap (the click target is replaced between press and release). Update in place (`warnText`, `refreshFoot`).
 - Test: scratchpad `closing/test.mjs` (Playwright WebKit, Firebase writes stubbed; 191 checks incl. 3 review rounds, leaders/channels, delete, guide review, order types/ⓘ (block 9); `CLOSING_JS=<file>` serves another closing.js for A/B runs).
 
+## Sales Insights → "SPV per bulan" (Hurricane only, since 2026-11-26)
+
+Jeff wants to evaluate the SPVs month by month. Sales Insights has a view switch **"Upsell · Cross · Repeat | SPV per bulan"** (`setInsightsView`, remembered per phone in `localStorage hx-ins-view`; the period tabs only belong to the old view). Code: `renderSpvInsights` + `_spv*` helpers in js/app.js (block "SALES INSIGHTS · SPV PER BULAN"), markup `#insViewTabs/#insMain/#insSpv` in index.html, styles `css/spv.css` (loaded after closing.css, everything scoped to `#insSpv`).
+
+- **3 teams, everyone sees it** (Jeff, 2026-11-25): the same SPVs ride along on Hurricane, Maria and Calvin closings, so the view reads `maria/scores` and `calvin/scores` for the chosen month (`orderByKey` range, `once` + cache: this month 5 min, month ended >8 days ago = whole session, else 10 min; **12 s time limit** because `once()` never fails offline → red "gagal dimuat" banner + "Coba lagi"). READ ONLY — never writes. Team chips: Semua tim · Hurricane (reads nothing from Maria/Calvin) · Maria · Calvin. Months from Nov 2026 (Form Closing start) to now.
+- **Counting:** Form Closing rows only (`src:'closing'`), 1 closing = 1 `orderId`. Channel accounts (`_WARN_EXCLUDE`) WITHOUT an SPV are left out; channel closings that DID pick an SPV count for that SPV (marked "akun channel"). Old-form / Quick Add rows have no SPV → only listed (count + Rp per team) in the footnote.
+- **Comparison base = test drives:** SPV closings are ~95% test drives while "Tanpa SPV" is mostly direct orders (smaller tickets), so every "± vs tanpa SPV" compares TEST-DRIVE closings with SPV against TEST-DRIVE closings without (row `Tanpa SPV · test drive`, key `__td`). The detail panel's seller comparison matches seller AND order type (≥2 baseline closings). Fewer than 5 closings → faded (small sample).
+- Registered SPVs come from each dashboard's `config/closing/spv` (empty → the same default 8 as closing.js `DEF_SPV` — keep `_SPV_DEF` in sync) and show with 0 closings.
+- Test: `~/knowledge/form-closing-guide/spv_test.mjs` (50 checks, compares every row with the live DB via REST; Dec-2026 clock for the trend).
+
 ## Porting a change to all three dashboards
 
 1. Implement + verify in one repo (usually hurricane-xcs).
