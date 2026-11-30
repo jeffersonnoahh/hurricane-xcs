@@ -1371,8 +1371,8 @@
   function walletOpts(sel) { return S.wallets.filter(function (w) { return !w.hidden || w.id === sel; }).map(function (w) { return '<option value="' + esc(w.id) + '"' + (w.id === sel ? ' selected' : '') + '>' + esc(w.icon + ' ' + w.name) + '</option>'; }).join(''); }
   function addTx(o) { var t = Object.assign({ id: uid(), toWallet: '', time: hm(new Date()), note: '', merchant: '', src: 'manual', created: Date.now() }, o); S.tx.push(t); return t; }
 
-  function debtSheet(d, dir) {
-    var isNew = !d;
+  function debtSheet(d, dir, asNew) {
+    var isNew = !d || !!asNew;
     d = d || { id: uid(), dir: dir || 'in', person: '', title: '', amount: 0, created: today(), due: '', tags: '', notes: '', wallet: S.settings.bcaWallet || (S.wallets[0] || {}).id, payments: [], ts: Date.now() };
     openSheet('<h3>' + (isNew ? 'New record' : 'Edit record') + '</h3>' +
       '<div class="seg d-seg" id="nDir" style="--x:' + (d.dir === 'in' ? '0%' : '100%') + '"><button data-d="in" class="' + (d.dir === 'in' ? 'on' : '') + '">Owed to me</button><button data-d="out" class="' + (d.dir === 'out' ? 'on' : '') + '">I owe</button><i class="seg-ind"></i></div>' +
@@ -1396,6 +1396,23 @@
         r.querySelector('#nSave').onclick = function () {
           var person = r.querySelector('#nPerson').value.trim(), a = parseNum(amt.value);
           if (!person) { toast('Who is it?'); return; } if (!a) { toast('Enter the amount'); return; }
+          // Same person already has an open record the other way round: this is most likely them paying it back, not a new debt.
+          if (isNew && !d._dupOk) {
+            var other = S.debts.filter(function (x) { return x.dir !== dirNow && dOpen(x) && String(x.person).trim().toLowerCase() === person.toLowerCase(); })[0];
+            if (other) {
+              var oin = other.dir === 'in', orem = dRemain(other);
+              openSheet('<h3>' + (oin ? 'Did ' + esc(other.person) + ' pay you back?' : 'Are you paying ' + esc(other.person) + ' back?') + '</h3>' +
+                '<p class="muted" style="text-align:center;margin:-4px 0 14px">' + (oin ? esc(other.person) + ' already owes you ' : 'You already owe ' + esc(other.person) + ' ') + '<b>' + money(orem) + '</b>' + (other.title ? ' for “' + esc(other.title) + '”' : '') + '.</p>' +
+                '<button class="btn primary block" id="dupPay">' + (oin ? 'Yes, record ' + esc(other.person) + '’s payment' : 'Yes, record my repayment') + '</button>' +
+                '<button class="btn block" id="dupNew">No, ' + (oin ? 'I really owe ' + esc(other.person) + ' money' : esc(other.person) + ' really owes me money') + '</button>',
+                function (r2) {
+                  r2.querySelector('#dupPay').onclick = function () { haptic(); closeSheet(); setTimeout(function () { paySheet(other, Math.min(a, orem)); }, 320); };
+                  r2.querySelector('#dupNew').onclick = function () { haptic(); closeSheet(); setTimeout(function () { var nd = Object.assign({}, d, { dir: dirNow, person: person, title: r.querySelector('#nTitle').value.trim(), amount: a, created: r.querySelector('#nDate').value || today(), due: r.querySelector('#nDue').value, _dupOk: 1 }); debtSheetDup(nd, !!(r.querySelector('#nMove') || {}).checked); }, 320); };
+                });
+              return;
+            }
+          }
+          delete d._dupOk;
           Object.assign(d, { dir: dirNow, person: person, title: r.querySelector('#nTitle').value.trim(), amount: a, created: r.querySelector('#nDate').value || today(), due: r.querySelector('#nDue').value, wallet: r.querySelector('#nWallet').value, tags: r.querySelector('#nTags').value.trim(), notes: r.querySelector('#nNotes').value.trim(), phone: r.querySelector('#nPhone').value.trim() });
           if (!isNew && d.startTx) S.tx.forEach(function (t) { if (t.id === d.startTx) { t.amount = a; t.wallet = d.wallet; t.date = d.created; t.merchant = person; } });
           if (isNew) {
@@ -1408,7 +1425,8 @@
       });
   }
 
-  function paySheet(d) {
+  function debtSheetDup(nd, move) { debtSheet(nd, nd.dir, true); setTimeout(function () { var mv = $('nMove'); if (mv) mv.checked = move; }, 50); }
+  function paySheet(d, preAmt) {
     if (!d) return;
     var rem = dRemain(d), inn = d.dir === 'in';
     openSheet('<h3>' + (inn ? 'Record payment' : 'Record repayment') + '</h3>' +
@@ -1420,7 +1438,7 @@
       '<label class="fld">Note (optional)<input id="pNote" placeholder="e.g. transfer from BCA"></label>' +
       '<button class="btn primary block" id="pSave">Save payment</button>',
       function (r) {
-        var amt = r.querySelector('#pAmt'); fmtInput(amt);
+        var amt = r.querySelector('#pAmt'); fmtInput(amt); if (preAmt) amt.value = (+preAmt).toLocaleString('id-ID');
         setTimeout(function () { amt.focus(); }, 380);
         r.querySelector('.quick-amts').onclick = function (e) { var b = e.target.closest('button'); if (b) { amt.value = (+b.dataset.a).toLocaleString('id-ID'); haptic(); } };
         r.querySelector('#pSave').onclick = function () {
