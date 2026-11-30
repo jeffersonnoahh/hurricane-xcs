@@ -1435,18 +1435,40 @@
       '<div class="amt-wrap"><span>Rp</span><input class="amt-input" id="pAmt" inputmode="numeric" placeholder="0"></div>' +
       '<div class="quick-amts"><button type="button" data-a="' + rem + '">Full ' + money(rem, { rp: false }) + '</button><button type="button" data-a="' + Math.round(rem / 2) + '">50%</button><button type="button" data-a="' + Math.round(rem / 4) + '">25%</button></div>' +
       '<div class="two"><label class="fld">Date<input id="pDate" type="date" value="' + today() + '"></label><label class="fld">' + (inn ? 'Received into' : 'Paid from') + '<select id="pWallet">' + walletOpts(d.wallet) + '</select></label></div>' +
+      '<div id="pLink"></div>' +
       '<label class="fld">Note (optional)<input id="pNote" placeholder="e.g. transfer from BCA"></label>' +
       '<button class="btn primary block" id="pSave">Save payment</button>',
       function (r) {
         var amt = r.querySelector('#pAmt'); fmtInput(amt); if (preAmt) amt.value = (+preAmt).toLocaleString('id-ID');
         setTimeout(function () { amt.focus(); }, 380);
-        r.querySelector('.quick-amts').onclick = function (e) { var b = e.target.closest('button'); if (b) { amt.value = (+b.dataset.a).toLocaleString('id-ID'); haptic(); } };
+        // A transaction already logged for this payment (same amount, not linked yet): use it instead of taking the money twice.
+        var linkT = null, lastA = -1;
+        function findLink(a) {
+          if (!a) return null; var t0 = Date.now() - 62 * 864e5, best = null;
+          S.tx.forEach(function (t) {
+            if (t.debtId || t.amount !== a || t.type === 'transfer') return;
+            if (inn ? !flowIn(t) : flowIn(t)) return;
+            if (new Date(t.date).getTime() < t0) return;
+            var named = d.person && (String(t.merchant || '') + ' ' + String(t.note || '')).toLowerCase().indexOf(String(d.person).toLowerCase()) !== -1;
+            var sc = (named ? 1e13 : 0) + new Date(t.date).getTime();
+            if (!best || sc > best.sc) best = { t: t, sc: sc };
+          });
+          return best && best.t;
+        }
+        function paintLink() {
+          var a = parseNum(amt.value); if (a === lastA) return; lastA = a; linkT = findLink(a);
+          r.querySelector('#pLink').innerHTML = linkT ? '<label class="set-row plain p-link"><span class="grow small"><b>Already logged</b> · ' + fmtDate(linkT.date) + ' · ' + esc(wallet(linkT.wallet).name) + (linkT.merchant || linkT.note ? ' · ' + esc(linkT.merchant || linkT.note) : '') + '<span class="sub">Use it, so the money isn’t taken out twice</span></span><input type="checkbox" class="switch" id="pUse" checked></label>' : '';
+        }
+        amt.addEventListener('input', paintLink); amt.addEventListener('change', paintLink); var lt = setInterval(function () { if (!document.body.contains(amt)) clearInterval(lt); else paintLink(); }, 400); paintLink();
+        r.querySelector('.quick-amts').onclick = function (e) { var b = e.target.closest('button'); if (b) { amt.value = (+b.dataset.a).toLocaleString('id-ID'); haptic(); paintLink(); } };
         r.querySelector('#pSave').onclick = function () {
           var a = parseNum(amt.value); if (!a) { toast('Enter the amount'); return; }
+          paintLink(); var use = linkT && r.querySelector('#pUse') && r.querySelector('#pUse').checked;
           if (a > rem && !confirm('This is more than the remaining ' + 'Rp ' + fmt(rem) + '. Save anyway?')) return;
           var date = r.querySelector('#pDate').value || today(), w = r.querySelector('#pWallet').value, note = r.querySelector('#pNote').value.trim();
-          var t = d.prebooked ? { id: null } : addTx({ type: d.earned ? 'income' : 'debt', cat: d.earned ? (d.incomeCat || 'other_in') : inn ? 'debt_collection' : 'repayment', amount: a, wallet: w, date: date, merchant: d.person, note: note || d.title, debtId: d.id });
-          d.payments = d.payments || []; d.payments.push({ id: uid(), amount: a, date: date, wallet: w, note: note, txId: t.id });
+          if (use) { linkT.debtId = d.id; date = linkT.date; w = linkT.wallet; }
+          var t = use ? linkT : d.prebooked ? { id: null } : addTx({ type: d.earned ? 'income' : 'debt', cat: d.earned ? (d.incomeCat || 'other_in') : inn ? 'debt_collection' : 'repayment', amount: a, wallet: w, date: date, merchant: d.person, note: note || d.title, debtId: d.id });
+          d.payments = d.payments || []; d.payments.push({ id: uid(), amount: a, date: date, wallet: w, note: note, txId: t.id, linked: use ? true : undefined });
           var done = dPaid(d) >= d.amount;
           haptic(); save(); closeSheet(); renderAll();
           toast(done ? (inn ? 'Fully paid 🎉' : 'All paid back 🎉') : 'Payment saved ✓');
@@ -2107,7 +2129,8 @@
         if ((b = r.querySelector('#ddReopen'))) b.onclick = function () { delete d.closed; if (d.unbookTx) { S.tx = S.tx.filter(function (t) { return t.id !== d.unbookTx; }); delete d.unbookTx; } save(); closeSheet(); renderAll(); toast('Reopened'); };
         r.querySelector('#ddDel').onclick = function () {
           if (!confirm('Delete this record and its ' + (d.payments || []).length + ' payment(s)? Linked wallet transactions are removed too.')) return;
-          var ids = (d.payments || []).map(function (x) { return x.txId; }).concat(d.startTx ? [d.startTx] : []).concat(d.bookTx && d.ownBook ? [d.bookTx] : []).concat(d.unbookTx ? [d.unbookTx] : []);
+          (d.payments || []).forEach(function (x) { if (x.linked) S.tx.forEach(function (t) { if (t.id === x.txId) delete t.debtId; }); });
+          var ids = (d.payments || []).filter(function (x) { return !x.linked; }).map(function (x) { return x.txId; }).concat(d.startTx ? [d.startTx] : []).concat(d.bookTx && d.ownBook ? [d.bookTx] : []).concat(d.unbookTx ? [d.unbookTx] : []);
           if (d.bookTx && !d.ownBook) S.tx.forEach(function (t) { if (t.id === d.bookTx) delete t.debtId; });
           S.tx = S.tx.filter(function (t) { return ids.indexOf(t.id) === -1; });
           S.debts = S.debts.filter(function (x) { return x.id !== d.id; });
@@ -2118,7 +2141,8 @@
           if (!confirm('Delete this payment? Its wallet transaction is removed too.')) return;
           var pay = d.payments.filter(function (y) { return y.id === x.dataset.delpay; })[0];
           d.payments = d.payments.filter(function (y) { return y !== pay; });
-          if (pay) S.tx = S.tx.filter(function (t) { return t.id !== pay.txId; });
+          if (pay && pay.linked) S.tx.forEach(function (t) { if (t.id === pay.txId) delete t.debtId; });
+          else if (pay) S.tx = S.tx.filter(function (t) { return t.id !== pay.txId; });
           save(); renderAll(); debtDetail(d);
         });
       });
