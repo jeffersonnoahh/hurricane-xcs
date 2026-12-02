@@ -3038,6 +3038,7 @@
     if (d.kind === 'plan') { var acc = d.plan.account ? ' · account ••' + String(d.plan.account).replace(/\D/g, '').slice(-4) : ''; return [{ ic: /wedding/i.test(d.name || d.match || '') ? 'wedding' : 'my_home', t: (d.name || 'Plan'), s: d.plan.months + ' months · ' + money(d.plan.parties.reduce(function (a, x) { return a + x.amt; }, 0), { rp: false }) + '/mo' + acc }]; }
     if (d.kind === 'clients') return d.list.map(function (c) { return { ic: 'sentaris', t: c.name, s: (c.kind === 'project' ? 'Project ' + money(c.total, { rp: false }) : 'Monthly ' + money(c.amount, { rp: false })) + (c.partner ? ' · ' + c.partner.pct + '% ' + c.partner.name : '') }; });
     if (d.kind === 'komisi') return [{ ic: 'komisi_out', t: 'Commission history', s: d.list.length + ' months' }];
+    if (d.kind === 'instpay') return [{ ic: 'my_home', t: (d.label || 'Installment') + ' payment', s: money(d.amount, { rp: false }) + ' · ' + fmtDate(d.date) }];
     if (d.kind === 'sale') return [{ ic: 'gold_inv', t: 'Sold ' + (d.label || 'asset'), s: 'Into ' + d.to + ' · ' + money(d.amount, { rp: false }) }];
     if (d.kind === 'owed') return [{ ic: 'debt_collection', t: 'Owed to me', s: d.list.length + ' records · ' + money(d.list.reduce(function (a, x) { return a + x.amount; }, 0), { rp: false }) }];
     if (d.rows) return [{ ic: 'reserve_transfer', t: d.name || 'Transactions', s: d.rows.length.toLocaleString('id-ID') + ' transactions' }];
@@ -3098,7 +3099,7 @@
   // Money owed to me, added from a private code (no wallet change: just records to collect).
   function seedApply(d) {
     if (d.kind === 'multi') { (d.items || []).forEach(function (x, i) { if (x.kind === 'plan') planImport(x, i < d.items.length - 1); else seedApply(x); }); return; }
-    if (d.kind === 'clients') clientsImport(d); else if (d.kind === 'plan') planImport(d); else if (d.kind === 'komisi') kmImportPreview(d.list); else if (d.kind === 'owed') owedImportPreview(d.list); else if (d.kind === 'sale') saleImport(d); else mlPreview(d.rows, d.name, d.balances || {});
+    if (d.kind === 'clients') clientsImport(d); else if (d.kind === 'plan') planImport(d); else if (d.kind === 'komisi') kmImportPreview(d.list); else if (d.kind === 'owed') owedImportPreview(d.list); else if (d.kind === 'sale') saleImport(d); else if (d.kind === 'instpay') instPayImport(d); else mlPreview(d.rows, d.name, d.balances || {});
   }
   function planImport(d, quiet) {
     var p = (S.inst || []).filter(function (x) { return x.id === d.instId; })[0] || (d.match ? (S.inst || []).filter(function (x) { return new RegExp(d.match, 'i').test(x.name); })[0] : null);
@@ -3112,6 +3113,33 @@
     }
     p.plan = np; p.monthly = per; p.total = per * np.months;
     save(); renderAll(); if (quiet) return; toast('Plans added ✓'); setTimeout(function () { if (S.inst.length > 1) instSheet(); else instDetail(p); }, 300);
+  }
+  // Installment paid outside Apex (e.g. a BCA app transfer, which sends no email): record it on the installment and take it out of the wallet once.
+  function instPayImport(d) {
+    var rx = new RegExp(d.match, 'i'), p = (S.inst || []).filter(function (x) { return rx.test(x.name); })[0];
+    if (!p) { toast('Could not find ' + (d.label || 'the installment')); return; }
+    var w = S.wallets.filter(function (x) { return new RegExp(d.wallet, 'i').test(x.name); })[0] || S.wallets[0];
+    var done = (p.pays || []).some(function (x) { return x.key === d.key; }) || S.tx.some(function (t) { return t.seedKey === d.key; });
+    var d0 = new Date(d.date).getTime();
+    var dup = S.tx.filter(function (t) { return t.amount === d.amount && !flowIn(t) && t.type !== 'transfer' && Math.abs(new Date(t.date).getTime() - d0) <= 3 * 864e5; })[0];
+    var pl = p.plan, mk = d.date.slice(0, 7), party = null;
+    if (pl) { var t0 = (pl.ticks || {})[mk] || {}; party = pl.parties.filter(function (pa) { return pa.amt === d.amount && !t0[pa.k]; })[0] || null; }
+    openSheet('<h3>' + esc(p.name) + '</h3><div class="kt-hero"><small>Paid ' + fmtDate(d.date) + (d.to ? ' · to ' + esc(d.to) : '') + '</small><b>' + money(d.amount) + '</b></div>' +
+      '<div class="card list-card"><div class="ml-row"><span class="grow"><b>Installment</b><span class="sub">' + (party ? 'Ticks ' + esc(party.name) + ' for ' + monthName(mk) : 'Added as a payment') + '</span></span><span class="cd-ok">✓</span></div>' +
+      (dup ? '<div class="ml-row"><span class="grow"><b>Already in ' + esc(wallet(dup.wallet).name) + '</b><span class="sub">' + fmtDate(dup.date) + ' · ' + esc(dup.merchant || dup.note || cat(dup.cat).name) + ' · not taken out again</span></span></div>'
+        : '<label class="set-row plain"><span class="grow"><b>Take it out of ' + esc(w.name) + '</b><span class="sub">As a MY HOME expense</span></span><input type="checkbox" class="switch" id="ipTx" checked></label>') + '</div>' +
+      (done ? '<p class="muted" style="text-align:center">Already added ✓</p>' : '<button class="btn primary block" id="ipGo" style="margin-top:12px">Add payment</button>'),
+      function (r) {
+        var b = r.querySelector('#ipGo'); if (!b) return;
+        b.onclick = function () {
+          if (party) { pl.ticks = pl.ticks || {}; (pl.ticks[mk] = pl.ticks[mk] || {})[party.k] = Date.now(); }
+          else (p.pays = p.pays || []).push({ id: uid(), amount: d.amount, date: d.date, key: d.key });
+          var tx = r.querySelector('#ipTx');
+          if (!dup && tx && tx.checked) { var t = addTx({ type: 'expense', cat: cat(d.cat).id === d.cat ? d.cat : 'my_home', amount: d.amount, wallet: w.id, date: d.date, time: d.time || '', merchant: d.to || '', note: d.note || p.name, src: 'code' }); t.seedKey = d.key; }
+          else if (dup) dup.seedKey = dup.seedKey || d.key;
+          haptic(); save(); closeSheet(); renderAll(); toast(p.name + ' payment added ✓');
+        };
+      });
   }
   // Asset sold (e.g. gold buyback): money moves into a cash wallet, the asset wallet goes to 0 and is hidden, the loss/gain is accepted.
   function saleImport(d) {
