@@ -102,6 +102,8 @@
   // channel marketplace (Tokopedia/Shopee/TikTok…) tidak punya WA customer → 4 digit WA opsional
   function isCh(sp) {
     if (/shopee|tokopedia|tiktok|lazada|blibli/i.test(String(sp || ''))) return true;
+    // seluruh anggota tim marketplace juga (mis. "TEAM TIKTOK LIVE", 2026-12-02: host live input order sendiri)
+    if (/shopee|tokopedia|tiktok|lazada|blibli/i.test(teamOf(sp))) return true;
     try { return !!(W.HX && HX.isChannel && HX.isChannel(sp)); } catch (e) { return false; }
   }
   function teamOf(sp) {
