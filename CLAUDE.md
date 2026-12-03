@@ -98,7 +98,7 @@ This is how "who did X / fix this record / move this person" tasks are done — 
 ## Domain logic worth knowing
 
 - **Sale types** (`saleType` array): `upsell`, `cross`, `repeat`, `testdrive`, `complete`. Logging a sale is **blocked unless ≥1 is selected**. Definitions: *testdrive* = SPV sent to demo the product then closing; *complete* = customer confirms buy directly; *upsell* = SPV upsells to a higher package.
-- **Activity exclusions:** `_ACT_EXCLUDE=['Live tiktok','Shopee live']` — these channels don't log calls/follow-ups and are skipped in not-reported/tracker views. `_WARN_EXCLUDE` adds `Tokopedia`/`Shopee` for the Warning page.
+- **Activity exclusions:** `_ACT_EXCLUDE=['Live tiktok','Shopee live']` — these channels don't log calls/follow-ups and are skipped in not-reported/tracker views. `_WARN_EXCLUDE` adds `Tokopedia`/`Shopee` for the Warning page. **Whole teams** in `_ACT_EXCLUDE_TEAMS=['TEAM TIKTOK LIVE']` (Jeff 2026-12-03: TikTok live hosts only input orders) are exempt too, matched through the live roster (`_inActExclTeam`): their team is not offered in the Activity form, they are not chased in "belum lapor", seller cards show "—", and the Warning page judges them on omzet only (`noAct`). Same list in `assistant/boot.js` (Coach) — change both.
 - Custom-price sales: aggregation tracks `{u,r}` (units+revenue) per product — never recompute revenue from catalog price × units.
 - Orphan products (in records but deleted from catalog) must be guarded in aggregations (`if(!p[e.prod])p[e.prod]={...}`) — missing guards once crashed the whole dashboard.
 

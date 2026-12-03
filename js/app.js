@@ -613,10 +613,12 @@ function refreshTeamSelects(){
     if(!sel)return;
     // placeholder '— pilih team —' tidak dihitung sebagai team
     const hadPh=sel.value===''&&[...sel.options].some(o=>o.value==='');
+    // form aktivitas: tim yang semua anggotanya tidak lapor aktivitas (TEAM TIKTOK LIVE) tidak ditawarkan
+    const mine=id==='aTeam'&&typeof _isActExcluded==='function'?names.filter(n=>((TM[n]||{}).m||[]).some(x=>!_isActExcluded(x))):names;
     const cur=[...sel.options].map(o=>o.value).filter(v=>v!=='');
-    if(cur.length===names.length&&cur.every((v,i)=>v===names[i]))return;
+    if(cur.length===mine.length&&cur.every((v,i)=>v===mine[i]))return;
     const prev=sel.value;
-    sel.innerHTML=names.map(n=>'<option>'+esc(n)+'</option>').join('');
+    sel.innerHTML=mine.map(n=>'<option>'+esc(n)+'</option>').join('');
     if(hadPh){
       // Masih menunggu dipilih ulang. Tanpa ini, event roster berikutnya
       // diam-diam memilih team pertama dan anggota pertamanya.
@@ -625,7 +627,7 @@ function refreshTeamSelects(){
       if(id==='adminAddTeam'&&typeof adminAddUpdateSP==='function')adminAddUpdateSP();
       return;
     }
-    if(!prev||names.includes(prev)){_restoreSel(sel,prev);return;}
+    if(!prev||mine.includes(prev)){_restoreSel(sel,prev);return;}
     // Team yang sedang dipilih hilang dari roster (di-rename atau dihapus).
     // Jangan diam-diam pindah ke opsi pertama: form yang sedang diisi akan
     // tersimpan atas nama orang lain (Noah -> Christ A / Arfin). Cari team yang
@@ -633,7 +635,7 @@ function refreshTeamSelects(){
     // pilih ulang — addEntry/addActivity menolak team kosong.
     const spEl=document.getElementById(spId);
     const who=spEl?spEl.value:'';
-    const home=who?names.find(n=>((TM[n]||{}).m||[]).includes(who)):null;
+    const home=who?mine.find(n=>((TM[n]||{}).m||[]).includes(who)):null;
     if(home){sel.value=home;}
     else{
       sel.insertAdjacentHTML('afterbegin','<option value="">— pilih team —</option>');
@@ -2928,7 +2930,15 @@ const _isWarnExcluded=(sp)=>_WARN_EXCLUDE.some(x=>x.toLowerCase()===String(sp||'
 // Channels that do NOT need to log daily calls/follow-ups — hidden from the
 // "belum laporan" tracker and the activity form (sales/omset unaffected)
 const _ACT_EXCLUDE=['Live tiktok','Shopee live'];
-const _isActExcluded=(sp)=>_ACT_EXCLUDE.some(x=>x.toLowerCase()===String(sp||'').toLowerCase())||_isLeader(sp);   // team lead juga tidak lapor chat/call/follow-up
+// Tim yang anggotanya TIDAK lapor chat/call/follow-up (Jeff 2026-12-03: host TikTok live
+// cukup input order). Dicocokkan lewat roster live — keluar dari tim ini = wajib lapor lagi.
+// (sama dengan assistant/boot.js — ubah bersama)
+const _ACT_EXCLUDE_TEAMS=['TEAM TIKTOK LIVE'];
+const _inActExclTeam=(sp)=>{
+  const n=String(sp||'').trim().toLowerCase();if(!n)return false;
+  return Object.keys(TM||{}).some(t=>_ACT_EXCLUDE_TEAMS.some(x=>x.toLowerCase()===t.toLowerCase())&&((TM[t]||{}).m||[]).some(m=>String(m).trim().toLowerCase()===n));
+};
+const _isActExcluded=(sp)=>_ACT_EXCLUDE.some(x=>x.toLowerCase()===String(sp||'').toLowerCase())||_isLeader(sp)||_inActExclTeam(sp);   // team lead juga tidak lapor chat/call/follow-up
 
 function renderWarning(){
   // Update threshold display labels
@@ -2955,7 +2965,8 @@ function renderWarning(){
     (tc.m||[]).forEach(sp=>{
       if(_isWarnExcluded(sp)||_isLeader(sp))return;
       const k=sp+'|'+team;
-      spMap[k]={sp,team,revenue:0,chats:0,calls:0,fups:0,lastDate:null,lastDateLbl:'Never logged'};
+      const noAct=_isActExcluded(sp);   // mis. host TikTok live: hanya dinilai omzet
+      spMap[k]={sp,team,revenue:0,chats:0,calls:0,fups:0,lastDate:null,lastDateLbl:noAct?'tidak lapor aktivitas':'Never logged',noAct};
       _wKey[_wNorm(sp)+'|'+_wNorm(team)]=k;
       const n=_wNorm(sp);
       _wName[n]=(_wName[n]===undefined)?k:null;  // null = name used by 2+ teams (ambiguous)
@@ -2987,7 +2998,7 @@ function renderWarning(){
     (allActs[date]||[]).forEach(a=>{
       if(!a||typeof a!=='object')return;
       const key=_wResolve(a.sp,a.team);
-      if(!key||!spMap[key]||spMap[key].lastDate)return;   // already has a newer log
+      if(!key||!spMap[key]||spMap[key].lastDate||spMap[key].noAct)return;   // already has a newer log / doesn't report
       const g=dayAgg[key]||(dayAgg[key]={chats:0,calls:0,fups:0});
       g.chats+=(a.chats||0);g.calls+=(a.calls||0);g.fups+=(a.fups||0);
     });
@@ -3004,17 +3015,17 @@ function renderWarning(){
 
   // Categorize
   const failsRev=sps.filter(s=>s.revenue<_warnThresh.rev);
-  const failsChats=sps.filter(s=>s.chats<_warnThresh.chats);
-  const failsCalls=sps.filter(s=>s.calls<_warnThresh.calls);
-  const failsFups=sps.filter(s=>s.fups<_warnThresh.fups);
+  const failsChats=sps.filter(s=>!s.noAct&&s.chats<_warnThresh.chats);
+  const failsCalls=sps.filter(s=>!s.noAct&&s.calls<_warnThresh.calls);
+  const failsFups=sps.filter(s=>!s.noAct&&s.fups<_warnThresh.fups);
 
   const issuesPerSP={};
   sps.forEach(s=>{
     const issues=[];
     if(s.revenue<_warnThresh.rev)issues.push({type:'rev',curr:s.revenue,thresh:_warnThresh.rev,gap:_warnThresh.rev-s.revenue});
-    if(s.chats<_warnThresh.chats)issues.push({type:'chats',curr:s.chats,thresh:_warnThresh.chats,gap:_warnThresh.chats-s.chats,date:s.lastDateLbl});
-    if(s.calls<_warnThresh.calls)issues.push({type:'calls',curr:s.calls,thresh:_warnThresh.calls,gap:_warnThresh.calls-s.calls,date:s.lastDateLbl});
-    if(s.fups<_warnThresh.fups)issues.push({type:'fups',curr:s.fups,thresh:_warnThresh.fups,gap:_warnThresh.fups-s.fups,date:s.lastDateLbl});
+    if(!s.noAct&&s.chats<_warnThresh.chats)issues.push({type:'chats',curr:s.chats,thresh:_warnThresh.chats,gap:_warnThresh.chats-s.chats,date:s.lastDateLbl});
+    if(!s.noAct&&s.calls<_warnThresh.calls)issues.push({type:'calls',curr:s.calls,thresh:_warnThresh.calls,gap:_warnThresh.calls-s.calls,date:s.lastDateLbl});
+    if(!s.noAct&&s.fups<_warnThresh.fups)issues.push({type:'fups',curr:s.fups,thresh:_warnThresh.fups,gap:_warnThresh.fups-s.fups,date:s.lastDateLbl});
     issuesPerSP[s.sp+'|'+s.team]={sp:s.sp,team:s.team,issues,lastDateLbl:s.lastDateLbl};
   });
 
