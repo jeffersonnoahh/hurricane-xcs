@@ -179,7 +179,7 @@
       // Data pertama masuk saat skeleton masih menyala. Skeleton membuat teks
       // transparan, dan roll() menyimpan warna teks — jadi tanpa ini angka
       // bergulir dengan warna transparan: kosong ±1 detik di setiap pembukaan.
-      if (!loadingDone && dataReady()) endLoading();
+      if (!loadingDone && scoresIn()) endLoading();
       // dari 0 (data pertama masuk) sedikit lebih lama — terasa "menghitung"
       roll(el, kind, from === 0 ? dur + 280 : dur, from, to);
     }).observe(el, { childList: true, characterData: true, subtree: true });
@@ -968,6 +968,10 @@
     try { return typeof allData !== 'undefined' && !!allData && Object.keys(allData).length > 0; }
     catch (e) { return false; }
   }
+  // skeleton boleh selesai begitu listener scores menjawab, walau KOSONG (dashboard baru tanpa
+  // penjualan: tanpa ini skeleton abu-abu tampil 9 detik tiap buka). app.js yang menyetel
+  // window._scoresLoaded; dashboard yang tidak menyetelnya tetap memakai dataReady() seperti dulu.
+  function scoresIn() { return dataReady() || !!window._scoresLoaded; }
   var loadingDone = false;
   function endLoading() {
     if (loadingDone) return;
@@ -1153,9 +1157,9 @@
       });
     }, { passive: true });
   }
-  if (!dataReady()) {
+  if (!scoresIn()) {
     root.classList.add('lg-loading');
-    var poll = setInterval(function () { if (dataReady()) { clearInterval(poll); endLoading(); } }, 120);
+    var poll = setInterval(function () { if (scoresIn()) { clearInterval(poll); endLoading(); } }, 120);
     // Pengaman: offline / Firebase lambat — jangan sembunyikan angka selamanya
     setTimeout(function () { clearInterval(poll); endLoading(); }, 9000);
   } else {

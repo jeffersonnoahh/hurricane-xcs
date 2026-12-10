@@ -2482,9 +2482,9 @@ function renderInsights(){
 }
 
 // ══ SALES INSIGHTS · SPV PER BULAN ══
-// Sumber: baris Form Closing (src:'closing') dari KETIGA dashboard — Hurricane (root), Maria (maria/)
-// dan Calvin (calvin/) — karena SPV yang sama ikut jalan dengan sales di ketiga tim (keputusan Jeff
-// 25 Nov 2026: hitung 3 tim, terlihat semua orang). Data Maria/Calvin HANYA DIBACA per bulan
+// Sumber: baris Form Closing (src:'closing') dari SEMUA dashboard di _SPV_ORGS — Hurricane (root), Maria,
+// Calvin, dan sejak 2026-12-10 Reagan/Samuel/William & Vivi — karena SPV yang sama ikut jalan dengan sales
+// di semua tim (keputusan Jeff 25 Nov 2026: hitung semua tim, terlihat semua orang). Data tim lain HANYA DIBACA per bulan
 // (once + cache + batas waktu), tidak pernah ditulis. 1 closing = 1 orderId (bisa beberapa baris produk).
 // Akun channel (Shopee/Tokopedia/TikTok): closing TANPA SPV tidak dihitung (bukan pembanding yang adil);
 // closing channel yang MEMBAWA SPV tetap dihitung ke SPV itu (10 closing Nov 2026, ±Rp73jt).
@@ -2500,7 +2500,10 @@ const _SPV_TD='__td';                          // grup turunan: closing test dri
 const _SPV_TIMEOUT=12000;                      // once() tidak pernah gagal saat offline — beri batas sendiri
 // sama dengan DEF_SPV di js/closing.js (dipakai kalau config/closing/spv kosong) — ubah bersama
 const _SPV_DEF=['Devin','Agunk','Dimas','Willy','Roma','Purwandi','Eko','Harris'];
-const _SPV_ORGS=[{k:'hurricane',n:'Hurricane',s:'H',c:'#f5c518'},{k:'maria',n:'Maria',s:'M',c:'#ff6fae'},{k:'calvin',n:'Calvin',s:'C',c:'#40c4ff'}];
+// semua dashboard yang SPV-nya bisa ikut jalan (namespace Firebase = k; '' untuk Hurricane). Tambah dashboard baru di sini.
+const _SPV_ORGS=[{k:'hurricane',n:'Hurricane',s:'H',c:'#f5c518'},{k:'maria',n:'Maria',s:'M',c:'#ff6fae'},{k:'calvin',n:'Calvin',s:'C',c:'#40c4ff'},
+  {k:'reagan',n:'Reagan',s:'R',c:'#3b9eff'},{k:'samuel',n:'Samuel',s:'S',c:'#2ecc71'},{k:'williamvivi',n:'William & Vivi',s:'WV',c:'#f5a623'}];
+const _spvOrgMap=()=>{const m={};_SPV_ORGS.forEach(o=>{m[o.k]={n:0,rev:0};});return m;};
 const _SPV_MON=['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
 const _spvSt={month:'',org:'all',open:''};
 const _spvCache={},_spvBusy={};
@@ -2516,7 +2519,7 @@ function _paintInsView(){
   if(g('insMain'))g('insMain').style.display=spv?'none':'';
   if(g('insSpv'))g('insSpv').style.display=spv?'':'none';
   if(g('insPeriodTabs'))g('insPeriodTabs').style.display=spv?'none':'';
-  if(g('insSubtitle'))g('insSubtitle').textContent=spv?'SPV per bulan · Hurricane + Maria + Calvin':'Upsell · Cross-sell · Repeat order analytics';
+  if(g('insSubtitle'))g('insSubtitle').textContent=spv?'SPV per bulan · semua tim (Hurricane, Maria, Calvin, Reagan, Samuel, William & Vivi)':'Upsell · Cross-sell · Repeat order analytics';
   document.querySelectorAll('.ins-view-btn').forEach(b=>b.classList.toggle('active',b.dataset.iv===_insView));
 }
 
@@ -2538,7 +2541,7 @@ function _spvName(v){
   return !s||s==='-'||s.toLowerCase()==='tanpa spv'?_SPV_TANPA:s;
 }
 function _spvIsChannel(sp){const s=String(sp||'').trim().toLowerCase();return _WARN_EXCLUDE.some(x=>x.toLowerCase()===s);}
-function _spvNeed(org){return org==='all'?['maria','calvin']:org==='hurricane'?[]:[org];}
+function _spvNeed(org){return org==='all'?_SPV_ORGS.map(o=>o.k).filter(k=>k!=='hurricane'):org==='hurricane'?[]:[org];}
 function _spvRerender(){
   clearTimeout(_spvRT);
   _spvRT=setTimeout(()=>{
@@ -2584,7 +2587,7 @@ function _spvFetch(org,ym,force){
 function _spvCfgLoad(){
   if(!window.db||_spvCfg.busy||(_spvCfg.lists&&Date.now()-_spvCfg.at<600e3))return;
   _spvCfg.busy=true;
-  const paths=[['hurricane','config/closing/spv'],['maria','maria/config/closing/spv'],['calvin','calvin/config/closing/spv']];
+  const paths=_SPV_ORGS.map(o=>[o.k,(o.k==='hurricane'?'':o.k+'/')+'config/closing/spv']);
   const one=([o,p])=>new Promise(res=>{
     const t=setTimeout(()=>res([o,undefined]),_SPV_TIMEOUT);
     window.db.ref(p).once('value').then(s=>{clearTimeout(t);res([o,s.val()]);},()=>{clearTimeout(t);res([o,undefined]);});
@@ -2600,7 +2603,7 @@ function _spvCfgLoad(){
     _spvRerender();
   });
 }
-// baris bulan ym untuk tim yang dipilih + status muat Maria/Calvin (yang tidak dipilih tidak dibaca)
+// baris bulan ym untuk tim yang dipilih + status muat tim lain (yang tidak dipilih tidak dibaca)
 function _spvCollect(ym,org){
   const rows=[],st={};
   if(org==='all'||org==='hurricane')Object.keys(allData||{}).forEach(k=>{
@@ -2613,7 +2616,7 @@ function _spvCollect(ym,org){
   });
   return {rows,st};
 }
-function _spvNewG(name){return {name,n:0,rev:0,units:0,up:0,cr:0,rp:0,ch:0,td:0,tdRev:0,tdUp:0,sp:{},org:{hurricane:{n:0,rev:0},maria:{n:0,rev:0},calvin:{n:0,rev:0}},prod:{},list:[]};}
+function _spvNewG(name){return {name,n:0,rev:0,units:0,up:0,cr:0,rp:0,ch:0,td:0,tdRev:0,tdUp:0,sp:{},org:_spvOrgMap(),prod:{},list:[]};}
 function _spvAdd(g,o){
   g.n++;g.rev+=o.rev;g.units+=o.units;
   if(o.up)g.up++;if(o.cr)g.cr++;if(o.rp)g.rp++;if(o.ch)g.ch++;
@@ -2625,7 +2628,7 @@ function _spvAdd(g,o){
   g.list.push(o);
 }
 function _spvAgg(rows,org){
-  const orders={},chan={},legacy={hurricane:{n:0,rev:0},maria:{n:0,rev:0},calvin:{n:0,rev:0}};
+  const orders={},chan={},legacy=_spvOrgMap();
   rows.forEach(e=>{
     if(org!=='all'&&e._org!==org)return;
     const isCh=_spvIsChannel(e.sp);
@@ -2706,7 +2709,7 @@ function renderSpvInsights(){
   const base=A.by['tanpa spv']||null,BT=A.by[_SPV_TD]||null;
   // SPV terdaftar di dashboard yang dipilih (ikut tampil walau belum ada closing)
   const reg=[];
-  if(_spvCfg.lists)(org==='all'?['hurricane','maria','calvin']:[org]).forEach(o=>(_spvCfg.lists[o]||[]).forEach(n=>{if(!reg.some(x=>x.toLowerCase()===n.toLowerCase()))reg.push(n);}));
+  if(_spvCfg.lists)(org==='all'?_SPV_ORGS.map(o=>o.k):[org]).forEach(o=>(_spvCfg.lists[o]||[]).forEach(n=>{if(!reg.some(x=>x.toLowerCase()===n.toLowerCase()))reg.push(n);}));
   else _SPV_DEF.forEach(n=>reg.push(n));
   reg.forEach(n=>{
     const k=n.toLowerCase();
@@ -2855,7 +2858,7 @@ function _spvTrend(months,ym,org,esc){
   const badM=Object.keys(bad);
   return `<div class="sl">Tren per bulan${wait?' <span class="spv-sub" style="display:inline;margin-left:6px">memuat…</span>':''}</div>`+
     `<div class="tw spv-tw" data-keep="r" style="margin-bottom:${badM.length?6:12}px"><table class="spv-trend"><thead><tr><th>SPV</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`+
-    (badM.length?`<div class="spv-hint" style="margin:0 2px 12px">* ${badM.map(m=>_spvLbl(m)).join(', ')}: data Maria/Calvin gagal dimuat — belum lengkap.</div>`:'');
+    (badM.length?`<div class="spv-hint" style="margin:0 2px 12px">* ${badM.map(m=>_spvLbl(m)).join(', ')}: data tim lain gagal dimuat — belum lengkap.</div>`:'');
 }
 
 function _spvBind(box){
