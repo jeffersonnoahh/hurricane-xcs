@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="theme-color" content="#000000">
+<title>·</title>
+<style>html,body{height:100%;margin:0;background:#000;color:#bbb;font:16px -apple-system,system-ui,sans-serif}
+form{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}
+input{width:230px;padding:13px 14px;border-radius:12px;border:1px solid #2a2a2e;background:#111;color:#fff;font-size:16px;text-align:center;outline:none}
+button{width:260px;padding:13px;border-radius:12px;border:0;background:#fff;color:#000;font-weight:600;font-size:16px}
+p{min-height:20px;margin:0;font-size:13px;color:#777}</style></head>
+<body><form id="f" hidden><input id="k" type="password" autocomplete="current-password" aria-label="Key" placeholder="Key"><button>Open</button><p id="m"></p></form>
+<script>
+(async function(){
+  var LS="k."+location.pathname,f=document.getElementById("f"),m=document.getElementById("m"),blob=null;
+  async function open(key){
+    if(!blob)blob=new Uint8Array(await (await fetch("d.bin",{cache:"no-cache"})).arrayBuffer());
+    var e=new TextEncoder(),base=await crypto.subtle.importKey("raw",e.encode(key),"PBKDF2",false,["deriveKey"]);
+    var k=await crypto.subtle.deriveKey({name:"PBKDF2",salt:blob.slice(0,16),iterations:250000,hash:"SHA-256"},base,{name:"AES-GCM",length:256},false,["decrypt"]);
+    var pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:blob.slice(16,28)},k,blob.slice(28));
+    try{localStorage.setItem(LS,key)}catch(x){}
+    var html=new TextDecoder().decode(pt);document.open();document.write(html);document.close();
+  }
+  var h=decodeURIComponent(location.hash.slice(1)),key=null;
+  if(/^[a-z0-9]{16,}$/.test(h)){key=h;history.replaceState(null,"",location.pathname)}
+  else{try{key=localStorage.getItem(LS)}catch(x){}}
+  if(key){try{await open(key);return}catch(x){try{localStorage.removeItem(LS)}catch(y){}}}
+  f.hidden=false;
+  f.onsubmit=async function(ev){ev.preventDefault();m.textContent="…";try{await open(document.getElementById("k").value.trim())}catch(x){m.textContent="Wrong key"}};
+})();
+</script></body></html>
