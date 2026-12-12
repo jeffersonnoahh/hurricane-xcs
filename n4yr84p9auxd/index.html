@@ -824,11 +824,13 @@ try{const raw=localStorage.getItem(KEY);if(raw){S=Object.assign(S,JSON.parse(raw
 const $=id=>document.getElementById(id);
 const dkey=(t=Date.now())=>{const d=new Date(t);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const started=()=>S.start>0;
-const days=()=>started()?Math.max(0,Math.floor((Date.now()-S.start)/DAY)):0;
+// days follow the calendar: the number goes up at midnight, not 24 hours after the start
+const dayF=()=>{if(!started())return 0;const a=new Date(S.start);a.setHours(0,0,0,0);const n=new Date(),b=new Date(n);b.setHours(0,0,0,0);return Math.max(0,Math.round((b-a)/DAY)+(n-b)/DAY)};
+const days=()=>Math.floor(dayF());
 const today=()=>S.days[dkey()]||{};
 const stageF=d=>{const i=stageIx(d),a=STAGES[i],b=STAGES[i+1];return b?i+Math.min(1,Math.max(0,(d-a.d)/(b.d-a.d))):i};
 const stageIx=d=>{let i=0;STAGES.forEach((s,k)=>{if(d>=s.d)i=k});return i};
-const power=()=>{const d=started()?(Date.now()-S.start)/DAY:0;return Math.min(1,Math.log2(1+d)/Math.log2(91))};
+const power=()=>{const d=started()?dayF():0;return Math.min(1,Math.log2(1+d)/Math.log2(91))};
 
 /* cloud copy: private per person document, local copy answers first */
 let ref=null, cloudKnown=false, writing=false, pending=false, syncNote="Saved on this device.";
@@ -880,14 +882,14 @@ function renderAll(){
   $("unit").textContent=d===1?"day in the light":"days in the light";
   $("stageNo").textContent="Stage "+ROMAN[ix];$("stageHe").textContent=st.he;$("stageEn").textContent=st.en;
   $("stageVerse").innerHTML="";$("stageVerse").append(st.v,Object.assign(document.createElement("cite"),{textContent:st.r}));
-  if(nx){const span=nx.d-st.d,into=started()?(Date.now()-S.start)/DAY-st.d:0;$("nextBar").style.width=Math.min(100,into/span*100)+"%";
+  if(nx){const span=nx.d-st.d,into=started()?dayF()-st.d:0;$("nextBar").style.width=Math.min(100,into/span*100)+"%";
     const left=nx.d-d;$("nextTxt").textContent=left+(left===1?" day":" days")+" until "+nx.en}
   else{$("nextBar").style.width="100%";$("nextTxt").textContent="Keep shining. The path grows brighter until the perfect day."}
   {const wk=$("week");wk.innerHTML="";const e0=new Date();e0.setHours(12,0,0,0);const off=[-3,4,-1,5,-4,2,0];
     for(let i=6;i>=0;i--){const dt=new Date(e0.getTime()-i*DAY),x=S.days[dkey(dt.getTime())]||{},n=(x.w?1:0)+(x.p?1:0)+(x.c?1:0);
       const c=document.createElement("div");c.className="s"+n+(i===0?" t":"");const st=document.createElement("i");st.style.transform="translateY("+off[6-i]+"px)";c.append(st,"SMTWTFS"[dt.getDay()]);wk.append(c)}}
   {const z=$("orbzone"),L=Math.log2(91),pp=x=>Math.min(1,Math.log2(1+x)/L),A=p=>(-90+p*359.9)*Math.PI/180,pt=(r,p)=>[(r*Math.cos(A(p))).toFixed(1),(r*Math.sin(A(p))).toFixed(1)];
-    const pc=pp(started()?Math.max(0,(Date.now()-S.start)/DAY):0);let g='<circle r="150" fill="none" stroke="#fff" stroke-opacity=".13" stroke-width="2.5"/>';
+    const pc=pp(started()?Math.max(0,dayF()):0);let g='<circle r="150" fill="none" stroke="#fff" stroke-opacity=".13" stroke-width="2.5"/>';
     if(pc>.004){const e2=pt(150,pc);g+='<path d="M0 -150A150 150 0 '+(pc>.5?1:0)+' 1 '+e2[0]+' '+e2[1]+'" fill="none" pathLength="1" class="arc" stroke="var(--lamp)" stroke-width="2.5" stroke-linecap="round"/>'}
     STAGES.forEach((s2,i2)=>{if(!i2)return;const q=pt(150,pp(s2.d));g+='<circle cx="'+q[0]+'" cy="'+q[1]+'" r="'+(i2<=ix?3.4:2.6)+'" fill="'+(i2<=ix?"#fff":"#636366")+'" stroke="#000" stroke-width="1.5" class="sd" style="animation-delay:'+(.5+pp(s2.d)*1.5).toFixed(2)+'s"/>'});
     const dk=ix+"|"+pc.toFixed(3);if(z.dataset.k!==dk){z.dataset.k=dk;z.innerHTML='<svg id="dial" viewBox="-200 -200 400 400" aria-hidden="true">'+g+'</svg>'}}
@@ -909,8 +911,8 @@ function celebrate(ix){const st=STAGES[ix];
   pulse(1);setTimeout(()=>pulse(1),700);setTimeout(()=>pulse(1),1400);burst(innerWidth/2,innerHeight*.8,70);warp=1;[0,2,4,5].forEach((n,i)=>setTimeout(()=>chime(n),i*260))}
 function tick(){
   if(!started()){$("clock").textContent="Not started yet";return}
-  let s=Math.floor((Date.now()-S.start)/1000);const h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);s=s%60;
-  $("clock").textContent=String(h).padStart(2,"0")+"h "+String(m).padStart(2,"0")+"m "+String(s).padStart(2,"0")+"s";
+  const nx=new Date();nx.setHours(24,0,0,0);let s=Math.max(0,Math.floor((nx-Date.now())/1000));const h=Math.floor(s/3600),m=Math.floor(s%3600/60);s=s%60;
+  $("clock").textContent="Next day in "+String(h).padStart(2,"0")+"h "+String(m).padStart(2,"0")+"m "+String(s).padStart(2,"0")+"s";
   if(days()!==shownDay)renderAll();
 }
 setInterval(tick,1000);
@@ -1138,7 +1140,7 @@ function drawUni(){
     uniPts.push({id,x,y,r:Math.max(26,R*2),name:String(d.n).slice(0,14),live})});
   g.globalCompositeOperation="source-over";g.textAlign="center";g.font='500 12px -apple-system,system-ui,"Segoe UI",Roboto,sans-serif';
   uniPts.forEach(p=>{g.fillStyle=p.live?"#cf9a84":"rgba(255,255,255,.8)";g.fillText(p.name,p.x,p.y+p.r+8)});
-  drawOrb(g,cx,cy,11,orbPow(started()?(Date.now()-S.start)/DAY:0),S.me?tintRGB(S.me.h,.7):null,1);
+  drawOrb(g,cx,cy,11,orbPow(started()?dayF():0),S.me?tintRGB(S.me.h,.7):null,1);
   if(S.me){g.fillStyle="rgba(255,255,255,.8)";g.fillText("You",cx,cy+Math.min(58,h/2-8))}
 }
 $("uni").addEventListener("click",e=>{const r=$("uni").getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
@@ -1579,7 +1581,7 @@ function frame(now){
   gl.uniform2f(U.u_res,cv.width,cv.height);gl.uniform1f(U.u_m,m*dpr);
   gl.uniform2f(U.u_c,cur.x*dpr,(h-cur.y)*dpr);gl.uniform2f(U.u_rot,rotX,rotY);
   gl.uniform1f(U.u_t,T);gl.uniform1f(U.u_pow,cur.p);gl.uniform1f(U.u_scale,cur.s);
-  gl.uniform1f(U.u_pulse,pulseV);gl.uniform1f(U.u_boost,boost);gl.uniform1f(U.u_breath,cur.b);gl.uniform1f(U.u_orb,orbV);{const want=DEMO?DEMO.i:stageF(started()?(Date.now()-S.start)/DAY:0);curSt=curSt<0||still?want:curSt+(want-curSt)*Math.min(1,dt*3);gl.uniform1f(U.u_stage,curSt);gl.uniform1f(U.u_flat,0)}gl.uniform1f(U.u_intro,introV);
+  gl.uniform1f(U.u_pulse,pulseV);gl.uniform1f(U.u_boost,boost);gl.uniform1f(U.u_breath,cur.b);gl.uniform1f(U.u_orb,orbV);{const want=DEMO?DEMO.i:stageF(started()?dayF():0);curSt=curSt<0||still?want:curSt+(want-curSt)*Math.min(1,dt*3);gl.uniform1f(U.u_stage,curSt);gl.uniform1f(U.u_flat,0)}gl.uniform1f(U.u_intro,introV);
   const th=previewHue!=null?previewHue:(S.me?S.me.h:null),tn=th!=null?tintRGB(th,.64):[1,1,1];gl.uniform4f(U.u_tint,tn[0],tn[1],tn[2],th!=null?.94:0);
   gl.drawArrays(gl.TRIANGLES,0,3);
   motes(dt,m);
