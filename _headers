@@ -11,3 +11,6 @@
 # Private personal app: keep out of search engines.
 /clock-k7x2/*
   X-Robots-Tag: noindex, nofollow
+
+/photos-q4m8/*
+  X-Robots-Tag: noindex, nofollow
