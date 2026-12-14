@@ -2634,6 +2634,7 @@
           });
           var rem = root.querySelector('#fRemember');
           if (rem && rem.checked && t.merchant && t.cat && t.cat !== oldCat) learnRule(t.merchant, t.cat);
+          if (!isNew && t.cat !== oldCat) t.userCat = 1; // you picked this category yourself: automatic sorting never changes it
           t.files = files; if (!files.length) delete t.files;
           if (t.debtId) S.debts.forEach(function (d) { if (d.bookTx === t.id) d.files = files; });
           if (isNew) S.tx.push(t);
@@ -2670,12 +2671,47 @@
     S.rules.unshift({ kw: kw, cat: catId });
   }
 
+  // Words that tell what kind of place a merchant is (checked after your own rules and your past choices).
+  var SMART = [
+    ['food', /\b(kitchen|dapur|sushi|ramen|sukiyaki|shabu|yakiniku|izakaya|omakase|hot ?pot|bbq|grill|steak|burger|pizza|pasta|osteria|trattoria|bistro|brasserie|dining|eatery|resto|restaurant|restoran|rumah makan|warung|warteg|kedai|depot|kuliner|bakmi|mie|mi ayam|noodle|dim ?sum|nasi|rice|bowl|ayam|chicken|bebek|sate|satay|seafood|crab|kepiting|ikan|padang|soto|bakso|martabak|roti|bread|bakery|boulangerie|patisserie|cake|donut|dessert|gelato|ice ?cream|es krim|coffee|kopi|cafe|caf[eé]|brew|espresso|roast|tea|teh|boba|chagee|chatime|mixue|starbucks|janji jiwa|fore|tomoro|latteria|minuman|juice|jus|smoothie|food|makan|gastronomi|hunan|kfc|mcd|mcdonald|burger king|hokben|yoshinoya|sour sally|old chang kee|holycow|pepper lunch|solaria|marugame|genki|sushi tei|ichiban|bakerzin|j\.?co|dunkin|breadtalk|tous les jours)\b/],
+    ['health', /\b(klinik|clinic|rs|rsia|rsu|hospital|rumah sakit|apotek|apotik|pharmacy|farmasi|k24|kimia farma|guardian|watsons|century|medika|medical|medis|dokter|dr|dental|gigi|lab|laboratorium|prodia|siloam|mayapada|pondok indah|mitra keluarga|hermina|eka hospital|gym|fitness|fitnes|yoga|pilates|physio|fisio|vitamin|optik|optical|healthy|health)\b/],
+    ['personal_items', /\b(salon|beauty|spa|barber|barbershop|nail|lash|brow|rejuve|skin|aesthetic|estetika|derma|kosmetik|cosmetic|sephora|sociolla|massage|pijat|refleksi|karada|sukhavita)\b/],
+    ['shopping', /\b(mart|circle k|lawson|family ?mart|alfamidi|7 ?eleven|supermarket|hypermart|ranch|grand lucky|lotte|aeon|hero|transmart|carrefour|superindo|farmers|uniqlo|zara|h ?& ?m|cotton on|ikea|ace hardware|informa|miniso|daiso|gramedia|store|shop|toko|boutique|fashion|optik)\b/],
+    ['bills', /\b(pln|pdam|listrik|token listrik|ipl|iuran|bpjs)\b/]
+  ];
+  function mKey(m) { return String(m || '').toLowerCase().replace(/\b(ho|qris|pt|cv|tbk|id|jkt|jak\d*)\b/g, ' ').replace(/[^a-z0-9 ]/g, ' ').trim().split(/\s+/).slice(0, 2).join(' '); }
+  var HIST = null, HIST_N = -1;
+  function histCat(merchant, type) {
+    var k = mKey(merchant); if (!k) return null;
+    if (!HIST || HIST_N !== S.tx.length) {
+      HIST = {}; HIST_N = S.tx.length; var weak = { other_out: 1, uncat: 1, transfer_out: 1, other_in: 1, uncat_in: 1, transfer_in: 1 };
+      S.tx.forEach(function (t) { if (!t.merchant || weak[t.cat] || t.type === 'transfer') return; var kk = mKey(t.merchant) + '|' + t.type; var h = HIST[kk] = HIST[kk] || {}; h[t.cat] = (h[t.cat] || 0) + 1 + (t.date > ymd(new Date(Date.now() - 180 * 864e5)) ? 1 : 0); });
+    }
+    var h = HIST[k + '|' + type]; if (!h) return null;
+    var best = Object.keys(h).sort(function (a, b) { return h[b] - h[a]; })[0];
+    return best && cat(best).type === type && S.cats.some(function (c) { return c.id === best; }) ? best : null;
+  }
+  function smartCat(merchant, type) {
+    if (type !== 'expense') return null; var m = ' ' + String(merchant || '').toLowerCase().replace(/[^a-z0-9&.' ]/g, ' ') + ' ';
+    for (var i = 0; i < SMART.length; i++) if (SMART[i][1].test(m) && S.cats.some(function (c) { return c.id === SMART[i][0] && !c.hidden; })) return SMART[i][0];
+    return null;
+  }
+  // Once: bank-synced expenses that landed in Other get sorted again with your rules, your past choices and the merchant words.
+  function recatSynced() {
+    if (S.recatVer === 1) return; var n = 0;
+    S.tx.forEach(function (t) {
+      if (t.type !== 'expense' || t.cat !== 'other_out' || t.userCat || !/^(bca|mandiri|paspor)/.test(t.src || '')) return;
+      var c = guessCat(t.merchant, 'expense'); if (c && c !== 'other_out') { t.cat = c; t.recat = 1; n++; }
+    });
+    S.recatVer = 1; if (n) { save(); setTimeout(function () { toast(n + ' bank transactions sorted into categories'); }, 1500); } else save();
+  }
   function guessCat(merchant, type) {
     var m = (merchant || '').toLowerCase();
     for (var i = 0; i < S.rules.length; i++) {
       var r = S.rules[i], c = cat(r.cat);
       if (r.kw && c.type === type && m.indexOf(r.kw.toLowerCase()) !== -1) return r.cat;
     }
+    var hc = histCat(merchant, type) || smartCat(merchant, type); if (hc) return hc;
     if (type === 'debt') return 'debt';
     if (type === 'income') return S.cats.some(function (c) { return c.id === 'transfer_in'; }) ? 'transfer_in' : (S.cats.filter(function (c) { return c.type === 'income'; })[0] || {}).id;
     return S.cats.some(function (c) { return c.id === 'other_out'; }) ? 'other_out' : (S.cats.filter(function (c) { return c.type === 'expense'; })[0] || {}).id;
@@ -5206,7 +5242,7 @@
     var M = { komisi: 'komisi_out', world: 'giving', business: 'bi', installments: 'my_home', insights: 'investment', upcoming: 'debt_collection', goals: 'bybit', bills: 'streaming', allocation: 'stocks', wallets: 'w_cash', cashflow: 'ajaib_essa', spending: 'shopping', month: 'fun_money', recent: 'uncat' };
     document.querySelectorAll('#homeSecs .sec').forEach(function (sec) { var k = M[sec.dataset.sec], h = sec.querySelector('.section-h > span, .card-h > h2, .card-h2 > h2, .cf-head > h2'); if (k && h && !h.querySelector('.h-3d')) h.insertAdjacentHTML('afterbegin', '<span class="h-3d">' + sprite(k) + '</span>'); });
   }
-  load(); fixBilliard(); zeroStart(); ensureTrip(); ensurePaspor(); ownerWallets(); walletIcons(); defBiz(); linkBiz(); hurLink(); hideOldCats(); if (S.wHideVer !== 1) { S.wHideVer = 1; S.wallets.forEach(function (w) { if (/^(ajaib|stocks|gold puter)$/i.test(String(w.name).trim())) w.hidden = true; }); } if (!S.inst) S.inst = [{ id: 'rumah', name: 'RUMAH NOAH', sp: 'my_home', total: 0, monthly: 0, dueDay: 1, pays: [] }, { id: 'wedding', name: 'WEDDING AND ENGAGEMENT', sp: 'wedding', total: 0, monthly: 0, dueDay: 1, pays: [] }]; addKomisi(); useGenerated(); postRecurring(); save(); importFromHash(); bind(); bindFeatures(); bindPremium(); walletSel = homeWalletId(); renderAll(); applyHome(); secIcons(); setCloudStatus();
+  load(); fixBilliard(); zeroStart(); ensureTrip(); ensurePaspor(); recatSynced(); ownerWallets(); walletIcons(); defBiz(); linkBiz(); hurLink(); hideOldCats(); if (S.wHideVer !== 1) { S.wHideVer = 1; S.wallets.forEach(function (w) { if (/^(ajaib|stocks|gold puter)$/i.test(String(w.name).trim())) w.hidden = true; }); } if (!S.inst) S.inst = [{ id: 'rumah', name: 'RUMAH NOAH', sp: 'my_home', total: 0, monthly: 0, dueDay: 1, pays: [] }, { id: 'wedding', name: 'WEDDING AND ENGAGEMENT', sp: 'wedding', total: 0, monthly: 0, dueDay: 1, pays: [] }]; addKomisi(); useGenerated(); postRecurring(); save(); importFromHash(); bind(); bindFeatures(); bindPremium(); walletSel = homeWalletId(); renderAll(); applyHome(); secIcons(); setCloudStatus();
   $('hInsights').addEventListener('click', function (e) { if (e.target.closest('[data-wrap]')) { haptic(); openWrapped(new Date()); } });
   setTimeout(mlSeedFromHash, 1500);
   $('mlCode').onclick = function () { haptic(); mlSeedPrompt(); }; $('codeBtn').onclick = function () { haptic(); codeSheet(); }; setTimeout(function () { mountEarth(document.querySelector('.tile-earth .earth'), 0.012, false); }, 600);
