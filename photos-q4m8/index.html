@@ -85,7 +85,7 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
 </div>
 
 <div id="notes" hidden>
-  <h1>Performer notes <span id="ver" style="font-size:13px;color:var(--muted)">v4</span></h1>
+  <h1>Performer notes <span id="ver" style="font-size:13px;color:var(--muted)">v5</span></h1>
   <p>Hold the word Library for two seconds to open this page. Nobody else should see it.</p>
   <h2>1. Your photos</h2>
   <p>Add a few hundred photos or more. They stay on this phone and are never uploaded. The more you add, and the more varied their colours, the better the face looks.</p>
@@ -316,8 +316,25 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
     for(var i=0;i<cells;i++)order.push(i);
     for(i=cells-1;i>0;i--){var j=Math.floor(Math.random()*(i+1)),t0=order[i];order[i]=order[j];order[j]=t0}
     var pen=Math.max(120,900*n/cells);
+    // how much each cell belongs to the face (1) or to the backdrop (0). Backdrop cells stay ordinary photos.
+    var wgt=new Float32Array(cells),bgm=new Uint8Array(cells),rad=new Float32Array(cells),stack=[],org=new Int32Array(cells);
+    for(i=0;i<cells;i++){var ex=((i%cols)+0.5)/cols-0.5,ey=(Math.floor(i/cols)+0.5)/rows-0.44;rad[i]=Math.sqrt(ex*ex/(0.40*0.40)+ey*ey/(0.46*0.46))}
+    function seed(i){if(!bgm[i]&&rad[i]>0.5){bgm[i]=1;org[i]=i;stack.push(i)}}
+    for(i=0;i<cols;i++)seed(i);
+    for(i=0;i<rows;i++){seed(i*cols);seed(i*cols+cols-1)}
+    while(stack.length){
+      var a0=stack.pop(),ac=a0%cols,ar2=Math.floor(a0/cols),nb=[ac>0?a0-1:-1,ac<cols-1?a0+1:-1,ar2>0?a0-cols:-1,ar2<rows-1?a0+cols:-1];
+      for(var q0=0;q0<4;q0++){var b0=nb[q0];if(b0<0||bgm[b0]||rad[b0]<=0.5)continue;
+        var o0=org[a0],e1=td[o0*4]-td[b0*4],e2=td[o0*4+1]-td[b0*4+1],e3=td[o0*4+2]-td[b0*4+2];   // compare with the edge colour it grew from
+        if(e1*e1+e2*e2+e3*e3<34*34){bgm[b0]=1;org[b0]=o0;stack.push(b0)}}
+    }
+    for(i=0;i<cells;i++){var w0=rad[i]<=0.8?1:Math.max(0,1-(rad[i]-0.8)/0.45);wgt[i]=bgm[i]?0:w0}
+    var spare=[];for(i=0;i<n;i++)spare.push(i);
+    for(i=n-1;i>0;i--){var j2=Math.floor(Math.random()*(i+1)),t2=spare[i];spare[i]=spare[j2];spare[j2]=t2}
+    var sp=0;
     for(var o=0;o<cells;o++){
       var c=order[o],r=td[c*4],g=td[c*4+1],b=td[c*4+2],best=0,bd=1e12;
+      if(Math.random()>=wgt[c]){pick[c]=spare[sp++%n];continue}
       for(var k=0;k<n;k++){var a=photos[k].a,dr=a[0]-r,dg=a[1]-g,db2=a[2]-b,d=dr*dr*0.3+dg*dg*0.59+db2*db2*0.11+use[k]*pen;if(d<bd){bd=d;best=k}}
       pick[c]=best;use[best]++;
     }
@@ -326,7 +343,7 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
     function cell(c,src,sx,sy,sw,sh){
       var cx=(c%cols)*s,cy=Math.floor(c/cols)*s;
       x.globalAlpha=1;x.drawImage(src,sx,sy,sw,sh,cx,cy,s-gap,s-gap);
-      x.globalAlpha=tint;x.fillStyle='rgb('+td[c*4]+','+td[c*4+1]+','+td[c*4+2]+')';x.fillRect(cx,cy,s-gap,s-gap);
+      x.globalAlpha=tint*wgt[c];x.fillStyle='rgb('+td[c*4]+','+td[c*4+1]+','+td[c*4+2]+')';x.fillRect(cx,cy,s-gap,s-gap);
       x.globalAlpha=1;
     }
     for(c=0;c<cells;c++){
