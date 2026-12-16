@@ -24,14 +24,14 @@ html{background:var(--bg);overscroll-behavior:none}
 body{background:var(--bg);color:var(--fg);font-family:var(--ui);overflow:hidden;
   -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:pointer}
-#gcv{position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;z-index:0;background:#000}
+#gcv{transition:transform .5s cubic-bezier(.2,.7,.2,1);position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;z-index:0;background:#000}
 #lib{position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;z-index:1;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:none}
 #lib::-webkit-scrollbar{display:none}
 #head{position:absolute;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top,0px) + 14px) 16px 26px;z-index:3;pointer-events:none;
   background:linear-gradient(rgba(0,0,0,.6),rgba(0,0,0,0))}
 #head h1{margin:0;font-size:30px;font-weight:700;letter-spacing:.01em;pointer-events:auto;display:inline-block}
 #head p{margin:2px 0 0;font-size:15px;font-weight:600;opacity:.95}
-#mosaic{position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;z-index:2;opacity:0;pointer-events:none;transition:opacity .45s ease,transform .45s ease;transform:scale(1.18);background:#000}
+#mosaic{position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;z-index:2;opacity:0;pointer-events:none;transition:opacity .5s ease,transform .5s cubic-bezier(.2,.7,.2,1);transform:scale(1.6);background:#000}
 #mosaic.on{opacity:1;transform:scale(1)}
 #bar{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 14px);display:flex;justify-content:center;gap:10px;z-index:4;pointer-events:none}
 .seg{display:flex;background:var(--pill);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);border-radius:22px;padding:3px;pointer-events:auto}
@@ -85,7 +85,7 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
 </div>
 
 <div id="notes" hidden>
-  <h1>Performer notes <span id="ver" style="font-size:13px;color:var(--muted)">v7</span></h1>
+  <h1>Performer notes <span id="ver" style="font-size:13px;color:var(--muted)">v8</span></h1>
   <p>Hold the word Library for two seconds to open this page. Nobody else should see it.</p>
   <h2>1. Your photos</h2>
   <p>The library already holds 3,200 built in pictures, so the face works straight away. Your own photos are added on top and sit at the bottom of the library, where it opens. They stay on this phone and are never uploaded.</p>
@@ -108,11 +108,11 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
     <li>Pinch bigger to go back to the normal library.</li>
   </ul>
   <h2>Strength of the face</h2>
-  <p>0 means no colour help at all: the face comes only from which picture sits where. A little (0.2 to 0.3) makes it clearer without looking painted.</p>
+  <p>0 (default) means no paint at all: every colour of the face is a real picture. Raise it only if a face is hard to read.</p>
   <input id="tint" type="range" min="0" max="0.8" step="0.05"> <span id="tintv"></span>
   <h2>Photos across the face</h2>
   <p>Fewer means bigger photos and a rougher face. More means a sharper face made of tiny photos.</p>
-  <input id="mcols" type="range" min="16" max="70" step="2"> <span id="mcolsv"></span>
+  <input id="mcols" type="range" min="24" max="96" step="2"> <span id="mcolsv"></span>
   <br><button class="nb" id="closeNotes" type="button">Close</button>
 </div>
 
@@ -121,9 +121,9 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
   var $=function(id){return document.getElementById(id)};
   var BIG=192,SMALL=32,ACOLS=64,MAXP=4000;
   var photos=[],atlas=null,atlasURL='',atlasRows=1,db=null;
-  var LEVELS=[5,9,15,25,40],level=0,target=null,targetName='',tint=0.3,mosaicOn=false,mcols=40,mtok=0;
-  try{var cv=parseInt(localStorage.getItem('ph-cols2'),10);if(cv>=10)mcols=cv}catch(e){}
-  try{var tv=parseFloat(localStorage.getItem('ph-tint2'));if(tv>=0)tint=tv}catch(e){}
+  var LEVELS=[5,9,15,25,40],level=0,target=null,targetName='',tint=0,mosaicOn=false,mcols=64,mtok=0;
+  try{var cv=parseInt(localStorage.getItem('ph-cols3'),10);if(cv>=10)mcols=cv}catch(e){}
+  try{var tv=parseFloat(localStorage.getItem('ph-tint3'));if(tv>=0)tint=tv}catch(e){}
 
   // ---------- storage: thumbnails stay on the phone ----------
   function openDB(){return new Promise(function(res,rej){
@@ -364,17 +364,32 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
     var spare=[];for(i=0;i<n;i++)spare.push(i);
     for(i=n-1;i>0;i--){var j2=Math.floor(Math.random()*(i+1)),t2=spare[i];spare[i]=spare[j2];spare[j2]=t2}
     var sp=0;
-    for(var o=0;o<cells;o++){
-      var c=order[o],r=td[c*4],g=td[c*4+1],b=td[c*4+2],best=0,bd=1e12;
+    // average colour of every picture
+    var avg=new Float32Array(n*3);
+    for(var k=0;k<n;k++){var s0=0,s1=0,s2=0;for(var m=0;m<27;m+=3){s0+=sig[k*27+m];s1+=sig[k*27+m+1];s2+=sig[k*27+m+2]}avg[k*3]=s0/9;avg[k*3+1]=s1/9;avg[k*3+2]=s2/9}
+    // Walk the cells row by row. Whatever colour a picture misses by is handed to the next cells (error diffusion),
+    // so over any small area the pictures add up to the true colour of the face with no paint on top.
+    var err=new Float32Array(cells*3),last=new Int32Array(n).fill(-1);
+    for(var cr=0;cr<rows;cr++)for(var ci=0;ci<cols;ci++){
+      var dir=cr%2?-1:1,cc=dir>0?ci:cols-1-ci,c=cr*cols+cc;
       if(Math.random()>=wgt[c]){pick[c]=spare[sp++%n];continue}
-      var cc=c%cols,cr=Math.floor(c/cols);
-      for(var q9=0;q9<9;q9++){var o9=((cr*3+Math.floor(q9/3))*cols*3+cc*3+q9%3)*4;want9[q9*3]=d3[o9];want9[q9*3+1]=d3[o9+1];want9[q9*3+2]=d3[o9+2]}
-      for(var k=0;k<n;k++){
-        var d=use[k]*pen,ko=k*27;
-        for(var m=0;m<27&&d<bd;m+=3){var dr=sig[ko+m]-want9[m],dg=sig[ko+m+1]-want9[m+1],db2=sig[ko+m+2]-want9[m+2];d+=dr*dr*0.3+dg*dg*0.59+db2*db2*0.11}
+      var ex0=Math.max(-70,Math.min(70,err[c*3])),ex1=Math.max(-70,Math.min(70,err[c*3+1])),ex2=Math.max(-70,Math.min(70,err[c*3+2]));
+      var wr=td[c*4]+ex0,wg=td[c*4+1]+ex1,wb=td[c*4+2]+ex2;
+      for(var q9=0;q9<9;q9++){var o9=((cr*3+Math.floor(q9/3))*cols*3+cc*3+q9%3)*4;want9[q9*3]=d3[o9]+ex0;want9[q9*3+1]=d3[o9+1]+ex1;want9[q9*3+2]=d3[o9+2]+ex2}
+      var best=0,bd=1e12;
+      for(k=0;k<n;k++){
+        var dr=avg[k*3]-wr,dg=avg[k*3+1]-wg,db2=avg[k*3+2]-wb,d=(dr*dr*0.3+dg*dg*0.59+db2*db2*0.11)*9;
+        if(d>=bd)continue;
+        var lp=last[k];
+        if(lp>=0){var lx=Math.abs(lp%cols-cc),ly=cr-Math.floor(lp/cols);if(lx<5&&ly<5)d+=2500*(5-Math.max(lx,ly))}   // not the same picture twice close together
+        var ko=k*27;
+        for(m=0;m<27&&d<bd;m+=3){dr=sig[ko+m]-want9[m];dg=sig[ko+m+1]-want9[m+1];db2=sig[ko+m+2]-want9[m+2];d+=(dr*dr*0.3+dg*dg*0.59+db2*db2*0.11)*0.35}
         if(d<bd){bd=d;best=k}
       }
-      pick[c]=best;use[best]++;
+      pick[c]=best;last[best]=c;
+      var e0=wr-avg[best*3],e1b=wg-avg[best*3+1],e2b=wb-avg[best*3+2];
+      function push(x2,y2,f){if(x2<0||x2>=cols||y2>=rows)return;var t=(y2*cols+x2)*3;err[t]+=e0*f;err[t+1]+=e1b*f;err[t+2]+=e2b*f}
+      push(cc+dir,cr,7/16);push(cc-dir,cr+1,3/16);push(cc,cr+1,5/16);push(cc+dir,cr+1,1/16);
     }
     var x=mc.getContext('2d');x.imageSmoothingEnabled=true;x.fillStyle='#000';x.fillRect(0,0,mc.width,mc.height);
     var gap=Math.max(1,Math.round(dpr*0.5)),byPhoto={};
@@ -390,7 +405,7 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
       var p=en.own;(byPhoto[p]=byPhoto[p]||[]).push(c);
       cell(c,atlas,(p%ACOLS)*SMALL,Math.floor(p/ACOLS)*SMALL,SMALL,SMALL);
     }
-    mosaicOn=true;mc.className='on';$('head').style.opacity='0';
+    mosaicOn=true;mc.className='on';gc.style.transform='scale(.625)';$('head').style.opacity='0';
     // the tiles are big now, so swap in the sharp thumbnails as they load
     var tok=++mtok,keys=Object.keys(byPhoto),ki=0;
     function sharpen(){
@@ -400,9 +415,9 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
         if(bm&&tok===mtok){var w=bm.width||bm.naturalWidth,h=bm.height||bm.naturalHeight;byPhoto[k].forEach(function(c){cell(c,bm,0,0,w,h)});if(bm.close)bm.close()}
       }).catch(function(){}).then(sharpen);
     }
-    for(var q=0;q<6;q++)sharpen();
+    if(s>40)for(var q=0;q<6;q++)sharpen();
   }
-  function hideMosaic(){if(!mosaicOn)return;mtok++;mosaicOn=false;mc.className='';$('head').style.opacity=''}
+  function hideMosaic(){if(!mosaicOn)return;mtok++;mosaicOn=false;mc.className='';gc.style.transform='';$('head').style.opacity=''}
 
   // ---------- the face ----------
   function setTarget(img,name){
@@ -466,11 +481,11 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
   $('tgo').addEventListener('click',function(){var n=$('tq').value.trim();if(!n)return;$('tstat').textContent='Looking up...';lookup(n).catch(function(e){$('tstat').textContent=e.message||'Could not load.'})});
   $('tfile').addEventListener('change',function(){var f=this.files[0];if(!f)return;viaImg(f).then(function(im){setTarget(im,'')});this.value=''});
   $('tint').value=tint;$('tintv').textContent=tint.toFixed(2);
-  $('tint').addEventListener('input',function(){tint=parseFloat(this.value)||0;$('tintv').textContent=tint.toFixed(2);try{localStorage.setItem('ph-tint2',String(tint))}catch(e){}});
+  $('tint').addEventListener('input',function(){tint=parseFloat(this.value)||0;$('tintv').textContent=tint.toFixed(2);try{localStorage.setItem('ph-tint3',String(tint))}catch(e){}});
   $('usepool').checked=usePool;
   $('usepool').addEventListener('change',function(){usePool=this.checked;try{localStorage.setItem('ph-pool',usePool?'1':'0')}catch(e){}render(true)});
   $('mcols').value=mcols;$('mcolsv').textContent=mcols;
-  $('mcols').addEventListener('input',function(){mcols=parseInt(this.value,10)||40;$('mcolsv').textContent=mcols;try{localStorage.setItem('ph-cols2',String(mcols))}catch(e){}});
+  $('mcols').addEventListener('input',function(){mcols=parseInt(this.value,10)||64;$('mcolsv').textContent=mcols;try{localStorage.setItem('ph-cols3',String(mcols))}catch(e){}});
   document.addEventListener('contextmenu',function(e){if($('notes').hidden)e.preventDefault()});
   window.addEventListener('resize',function(){render(false);if(mosaicOn)showMosaic()});
 
