@@ -24,14 +24,14 @@ html{background:var(--bg);overscroll-behavior:none}
 body{background:var(--bg);color:var(--fg);font-family:var(--ui);overflow:hidden;
   -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:pointer}
-#gcv{position:absolute;inset:0;width:100%;height:100%;z-index:0;background:#000}
-#lib{position:absolute;inset:0;z-index:1;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:none}
+#gcv{position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;z-index:0;background:#000}
+#lib{position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;z-index:1;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:none}
 #lib::-webkit-scrollbar{display:none}
 #head{position:absolute;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top,0px) + 14px) 16px 26px;z-index:3;pointer-events:none;
   background:linear-gradient(rgba(0,0,0,.6),rgba(0,0,0,0))}
 #head h1{margin:0;font-size:30px;font-weight:700;letter-spacing:.01em;pointer-events:auto;display:inline-block}
 #head p{margin:2px 0 0;font-size:15px;font-weight:600;opacity:.95}
-#mosaic{position:absolute;inset:0;width:100%;height:100%;z-index:2;opacity:0;pointer-events:none;transition:opacity .45s ease,transform .45s ease;transform:scale(1.18);background:#000}
+#mosaic{position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;z-index:2;opacity:0;pointer-events:none;transition:opacity .45s ease,transform .45s ease;transform:scale(1.18);background:#000}
 #mosaic.on{opacity:1;transform:scale(1)}
 #bar{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 14px);display:flex;justify-content:center;gap:10px;z-index:4;pointer-events:none}
 .seg{display:flex;background:var(--pill);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);border-radius:22px;padding:3px;pointer-events:auto}
@@ -85,7 +85,7 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
 </div>
 
 <div id="notes" hidden>
-  <h1>Performer notes <span id="ver" style="font-size:13px;color:var(--muted)">v3</span></h1>
+  <h1>Performer notes <span id="ver" style="font-size:13px;color:var(--muted)">v4</span></h1>
   <p>Hold the word Library for two seconds to open this page. Nobody else should see it.</p>
   <h2>1. Your photos</h2>
   <p>Add a few hundred photos or more. They stay on this phone and are never uploaded. The more you add, and the more varied their colours, the better the face looks.</p>
@@ -219,6 +219,8 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
   var cache=new Map(),loading={},queue=[],active=0,anim=null,dirty=false;
   function size(){dpr=Math.min(3,window.devicePixelRatio||1);VW=lib.clientWidth;VH=lib.clientHeight;gc.width=Math.round(VW*dpr);gc.height=Math.round(VH*dpr)}
   function geom(cols){var gap=cols>=15?1:2,cs=(VW-gap*(cols-1))/cols;return {cols:cols,gap:gap,cs:cs,pitch:cs+gap,rows:Math.ceil(photos.length/cols)}}
+  // room under the last row: the part of the screen below the page (browser bars) plus the pill bar
+  function pad(){return Math.max(0,VH-document.documentElement.clientHeight)+72}
   function curCols(){return LEVELS[Math.min(level,LEVELS.length-1)]}
   function want(id){
     if(loading[id]||cache.has(id))return;loading[id]=1;queue.push(id);
@@ -271,7 +273,7 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
     size();
     $('empty').hidden=photos.length>0;
     $('sub').textContent=photos.length?photos.length.toLocaleString('en-US')+' Photos':'';
-    var g=geom(curCols());spacer.style.height=(g.rows*g.pitch+120)+'px';
+    var g=geom(curCols());spacer.style.height=(g.rows*g.pitch+pad())+'px';
     if(toBottom)lib.scrollTop=lib.scrollHeight;
     segs();redraw();
   }
@@ -287,7 +289,7 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
     if(!was&&g.cols!==og.cols){
       // keep the photo in the middle of the screen in the middle
       var idx=Math.min(photos.length-1,Math.floor((os+VH/2)/og.pitch)*og.cols+Math.floor(og.cols/2));
-      spacer.style.height=(g.rows*g.pitch+120)+'px';
+      spacer.style.height=(g.rows*g.pitch+pad())+'px';
       lib.scrollTop=Math.max(0,(Math.floor(idx/g.cols)+0.5)*g.pitch-VH/2);
       anim={g:og,scroll:os,t0:performance.now(),dur:340};
     }
@@ -299,7 +301,7 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
   var mc=$('mosaic');
   function showMosaic(){
     if(!target||!photos.length||!atlas)return;
-    var dpr=Math.min(3,window.devicePixelRatio||1),W=window.innerWidth,H=window.innerHeight;
+    var dpr=Math.min(3,window.devicePixelRatio||1),W=lib.clientWidth,H=lib.clientHeight;
     mc.width=Math.round(W*dpr);mc.height=Math.round(H*dpr);
     var cols=W>H?Math.round(mcols*W/H):mcols,s=mc.width/cols,rows=Math.ceil(mc.height/s);
     // the face, cut to the screen's shape, as one colour per cell
