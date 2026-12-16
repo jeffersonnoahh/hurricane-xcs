@@ -85,10 +85,11 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
 </div>
 
 <div id="notes" hidden>
-  <h1>Performer notes <span id="ver" style="font-size:13px;color:var(--muted)">v6</span></h1>
+  <h1>Performer notes <span id="ver" style="font-size:13px;color:var(--muted)">v7</span></h1>
   <p>Hold the word Library for two seconds to open this page. Nobody else should see it.</p>
   <h2>1. Your photos</h2>
-  <p>Add a few hundred photos or more. They stay on this phone and are never uploaded. The more you add, and the more varied their colours, the better the face looks.</p>
+  <p>The library already holds 3,200 built in pictures, so the face works straight away. Your own photos are added on top and sit at the bottom of the library, where it opens. They stay on this phone and are never uploaded.</p>
+  <p><label><input id="usepool" type="checkbox"> Use the built in pictures</label></p>
   <label class="nb go" for="pick">Add photos</label><input id="pick" type="file" accept="image/*" multiple hidden>
   <button class="nb" id="sample" type="button">Fill with sample tiles</button>
   <button class="nb warn" id="wipe" type="button">Remove all</button>
@@ -107,11 +108,11 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
     <li>Pinch bigger to go back to the normal library.</li>
   </ul>
   <h2>Strength of the face</h2>
-  <p>Higher is a clearer face but the small photos look more tinted. Lower keeps the photos natural.</p>
-  <input id="tint" type="range" min="0.15" max="0.8" step="0.05"> <span id="tintv"></span>
+  <p>0 means no colour help at all: the face comes only from which picture sits where. A little (0.2 to 0.3) makes it clearer without looking painted.</p>
+  <input id="tint" type="range" min="0" max="0.8" step="0.05"> <span id="tintv"></span>
   <h2>Photos across the face</h2>
   <p>Fewer means bigger photos and a rougher face. More means a sharper face made of tiny photos.</p>
-  <input id="mcols" type="range" min="12" max="60" step="2"> <span id="mcolsv"></span>
+  <input id="mcols" type="range" min="16" max="70" step="2"> <span id="mcolsv"></span>
   <br><button class="nb" id="closeNotes" type="button">Close</button>
 </div>
 
@@ -120,9 +121,9 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
   var $=function(id){return document.getElementById(id)};
   var BIG=192,SMALL=32,ACOLS=64,MAXP=4000;
   var photos=[],atlas=null,atlasURL='',atlasRows=1,db=null;
-  var LEVELS=[3,5,9,15,25],level=0,target=null,targetName='',tint=0.55,mosaicOn=false,mcols=30,mtok=0;
-  try{var cv=parseInt(localStorage.getItem('ph-cols'),10);if(cv>=10)mcols=cv}catch(e){}
-  try{var tv=parseFloat(localStorage.getItem('ph-tint'));if(tv>0)tint=tv}catch(e){}
+  var LEVELS=[5,9,15,25,40],level=0,target=null,targetName='',tint=0.3,mosaicOn=false,mcols=40,mtok=0;
+  try{var cv=parseInt(localStorage.getItem('ph-cols2'),10);if(cv>=10)mcols=cv}catch(e){}
+  try{var tv=parseFloat(localStorage.getItem('ph-tint2'));if(tv>=0)tint=tv}catch(e){}
 
   // ---------- storage: thumbnails stay on the phone ----------
   function openDB(){return new Promise(function(res,rej){
@@ -218,7 +219,32 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
   var lib=$('lib'),spacer=$('spacer'),gc=$('gcv'),gx=gc.getContext('2d'),dpr=1,VW=0,VH=0;
   var cache=new Map(),loading={},queue=[],active=0,anim=null,dirty=false;
   function size(){dpr=Math.min(3,window.devicePixelRatio||1);VW=lib.clientWidth;VH=lib.clientHeight;gc.width=Math.round(VW*dpr);gc.height=Math.round(VH*dpr)}
-  function geom(cols){var gap=cols>=15?1:2,cs=(VW-gap*(cols-1))/cols;return {cols:cols,gap:gap,cs:cs,pitch:cs+gap,rows:Math.ceil(photos.length/cols)}}
+  // every picture in the library: the built in ones first, then the owner's own (newest, at the bottom)
+  var PSHEETS=8,PPER=400,PCOLS=20,PT=96,sheets=[],poolSig=[],all=[],sig=new Uint8Array(0),usePool=true;
+  try{usePool=localStorage.getItem('ph-pool')!=='0'}catch(e){}
+  // 3 x 3 colours per picture, so matching follows shapes (an eye, a jaw line), not just one average colour
+  function sigOf(src,cols,rows,count){
+    var c=document.createElement('canvas');c.width=cols*3;c.height=rows*3;var x=c.getContext('2d');x.drawImage(src,0,0,c.width,c.height);
+    var d=x.getImageData(0,0,c.width,c.height).data,out=new Uint8Array(count*27);
+    for(var i=0;i<count;i++){var bx=(i%cols)*3,by=Math.floor(i/cols)*3;
+      for(var q=0;q<9;q++){var o=((by+Math.floor(q/3))*c.width+bx+q%3)*4;out[i*27+q*3]=d[o];out[i*27+q*3+1]=d[o+1];out[i*27+q*3+2]=d[o+2]}}
+    return out;
+  }
+  function rebuildAll(){
+    var list=[],parts=[];
+    if(usePool)for(var s=0;s<sheets.length;s++){if(!sheets[s])continue;for(var i=0;i<PPER;i++)list.push({s:s,i:i});parts.push(poolSig[s])}
+    if(atlas&&photos.length){for(i=0;i<photos.length;i++)list.push({own:i});parts.push(sigOf(atlas,ACOLS,atlasRows,photos.length))}
+    all=list;sig=new Uint8Array(list.length*27);var off=0;parts.forEach(function(p){sig.set(p,off);off+=p.length});
+  }
+  function loadPool(){
+    function one(s){
+      if(s>=PSHEETS)return;
+      loadImage('pool/s'+s+'.jpg').then(function(im){sheets[s]=im;poolSig[s]=sigOf(im,PCOLS,PCOLS,PPER);
+        var atBottom=lib.scrollTop+lib.clientHeight>=lib.scrollHeight-60;render(atBottom)},function(){}).then(function(){one(s+1)});
+    }
+    one(0);
+  }
+  function geom(cols){var gap=cols>=15?1:2,cs=(VW-gap*(cols-1))/cols;return {cols:cols,gap:gap,cs:cs,pitch:cs+gap,rows:Math.ceil(all.length/cols)}}
   // room under the last row: the part of the screen below the page (browser bars) plus the pill bar
   function pad(){return Math.max(0,VH-document.documentElement.clientHeight)+72}
   function curCols(){return LEVELS[Math.min(level,LEVELS.length-1)]}
@@ -236,25 +262,27 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
     })(queue.pop())}
   }
   function drawLayout(g,scroll,scale,alpha){
-    if(alpha<=0||!atlas)return;
+    if(alpha<=0)return;
     var ax=VW/2,ay=VH/2;
     gx.save();gx.globalAlpha=alpha;
     gx.setTransform(dpr*scale,0,0,dpr*scale,dpr*(ax-ax*scale),dpr*(ay-ay*scale));
     var top=(0-ay)/scale+ay+scroll,bot=(VH-ay)/scale+ay+scroll;
     var r0=Math.max(0,Math.floor(top/g.pitch)),r1=Math.min(g.rows-1,Math.floor(bot/g.pitch));
-    var px=g.cs*scale*dpr,sharp=px>40,n=photos.length;
+    var px=g.cs*scale*dpr,sharp=px>40,n=all.length;
     for(var r=r0;r<=r1;r++)for(var c=0;c<g.cols;c++){
       var i=r*g.cols+c;if(i>=n)break;
-      var x=c*g.pitch,y=r*g.pitch-scroll,ph=photos[i],bm=sharp?cache.get(ph.id):null;
+      var x=c*g.pitch,y=r*g.pitch-scroll,en=all[i];
+      if(en.s!==undefined){gx.drawImage(sheets[en.s],(en.i%PCOLS)*PT+0.5,Math.floor(en.i/PCOLS)*PT+0.5,PT-1,PT-1,x,y,g.cs,g.cs);continue}
+      var k=en.own,ph=photos[k],bm=sharp?cache.get(ph.id):null;
       if(bm)gx.drawImage(bm,x,y,g.cs,g.cs);
-      else{gx.drawImage(atlas,(i%ACOLS)*SMALL+0.5,Math.floor(i/ACOLS)*SMALL+0.5,SMALL-1,SMALL-1,x,y,g.cs,g.cs);if(sharp&&!anim)want(ph.id)}
+      else{gx.drawImage(atlas,(k%ACOLS)*SMALL+0.5,Math.floor(k/ACOLS)*SMALL+0.5,SMALL-1,SMALL-1,x,y,g.cs,g.cs);if(sharp&&!anim)want(ph.id)}
     }
     gx.restore();
   }
   function frame(){
     dirty=false;
     gx.setTransform(1,0,0,1,0,0);gx.globalAlpha=1;gx.fillStyle='#000';gx.fillRect(0,0,gc.width,gc.height);
-    if(!photos.length)return;
+    if(!all.length)return;
     var g=geom(curCols());
     if(anim){
       var t=Math.min(1,(performance.now()-anim.t0)/anim.dur),e=1-Math.pow(1-t,3);
@@ -270,9 +298,9 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
     Array.prototype.forEach.call(document.querySelectorAll('.seg button'),function(b){var l=+b.getAttribute('data-l');b.className=(l===0&&level<=1)||(l===2&&(level===2||level===3))||(l===4&&level>=4)?'on':''});
   }
   function render(toBottom){
-    size();
-    $('empty').hidden=photos.length>0;
-    $('sub').textContent=photos.length?photos.length.toLocaleString('en-US')+' Photos':'';
+    size();rebuildAll();
+    $('empty').hidden=all.length>0;
+    $('sub').textContent=all.length?all.length.toLocaleString('en-US')+' Photos':'';
     var g=geom(curCols());spacer.style.height=(g.rows*g.pitch+pad())+'px';
     if(toBottom)lib.scrollTop=lib.scrollHeight;
     segs();redraw();
@@ -288,19 +316,19 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
     var g=geom(curCols());
     if(!was&&g.cols!==og.cols){
       // keep the photo in the middle of the screen in the middle
-      var idx=Math.min(photos.length-1,Math.floor((os+VH/2)/og.pitch)*og.cols+Math.floor(og.cols/2));
+      var idx=Math.min(all.length-1,Math.floor((os+VH/2)/og.pitch)*og.cols+Math.floor(og.cols/2));
       spacer.style.height=(g.rows*g.pitch+pad())+'px';
       lib.scrollTop=Math.max(0,(Math.floor(idx/g.cols)+0.5)*g.pitch-VH/2);
       anim={g:og,scroll:os,t0:performance.now(),dur:340};
     }
     segs();redraw();
   }
-  window.__level=function(n){setLevel(n)};window.__state=function(){return {level:level,photos:photos.length,target:!!target,name:targetName,mosaic:mosaicOn}};
+  window.__level=function(n){setLevel(n)};window.__state=function(){return {level:level,photos:photos.length,all:all.length,target:!!target,name:targetName,mosaic:mosaicOn}};
 
   // ---------- the mosaic ----------
   var mc=$('mosaic');
   function showMosaic(){
-    if(!target||!photos.length||!atlas)return;
+    if(!target||!all.length)return;
     var dpr=Math.min(3,window.devicePixelRatio||1),W=lib.clientWidth,H=lib.clientHeight;
     mc.width=Math.round(W*dpr);mc.height=Math.round(H*dpr);
     var cols=W>H?Math.round(mcols*W/H):mcols,s=mc.width/cols,rows=Math.ceil(mc.height/s);
@@ -309,14 +337,17 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
     var tw=target.width,th=target.height,ar=cols/rows,sw=tw,sh=tw/ar;
     if(sh>th){sh=th;sw=th*ar}
     var sx=(tw-sw)/2,sy=Math.max(0,Math.min(th-sh,(th-sh)*0.18));
-    var sx0=sx,sy0=sy,sw0=sw,sh0=sh;
-    tc.drawImage(target,sx,sy,sw,sh,0,0,cols,rows);
+        tc.drawImage(target,sx,sy,sw,sh,0,0,cols,rows);
     var td=tc.getImageData(0,0,cols,rows).data;
+    // the same cut at 3 x 3 per cell, for shape matching
+    var t3=document.createElement('canvas');t3.width=cols*3;t3.height=rows*3;var t3x=t3.getContext('2d');
+    t3x.drawImage(target,sx,sy,sw,sh,0,0,cols*3,rows*3);
+    var d3=t3x.getImageData(0,0,cols*3,rows*3).data,want9=new Float32Array(27);
     // pick, for every cell, the photo closest in colour, without leaning on the same few photos
-    var n=photos.length,use=new Uint16Array(n),cells=cols*rows,order=[],pick=new Int32Array(cells);
+    var n=all.length,use=new Uint16Array(n),cells=cols*rows,order=[],pick=new Int32Array(cells);
     for(var i=0;i<cells;i++)order.push(i);
     for(i=cells-1;i>0;i--){var j=Math.floor(Math.random()*(i+1)),t0=order[i];order[i]=order[j];order[j]=t0}
-    var pen=Math.max(120,900*n/cells);
+    var pen=Math.max(120,500*cells/n);
     // how much each cell belongs to the face (1) or to the backdrop (0). Backdrop cells stay ordinary photos.
     var wgt=new Float32Array(cells),bgm=new Uint8Array(cells),rad=new Float32Array(cells),stack=[],org=new Int32Array(cells);
     for(i=0;i<cells;i++){var ex=((i%cols)+0.5)/cols-0.5,ey=(Math.floor(i/cols)+0.5)/rows-0.44;rad[i]=Math.sqrt(ex*ex/(0.40*0.40)+ey*ey/(0.46*0.46))}
@@ -336,20 +367,27 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
     for(var o=0;o<cells;o++){
       var c=order[o],r=td[c*4],g=td[c*4+1],b=td[c*4+2],best=0,bd=1e12;
       if(Math.random()>=wgt[c]){pick[c]=spare[sp++%n];continue}
-      for(var k=0;k<n;k++){var a=photos[k].a,dr=a[0]-r,dg=a[1]-g,db2=a[2]-b,d=dr*dr*0.3+dg*dg*0.59+db2*db2*0.11+use[k]*pen;if(d<bd){bd=d;best=k}}
+      var cc=c%cols,cr=Math.floor(c/cols);
+      for(var q9=0;q9<9;q9++){var o9=((cr*3+Math.floor(q9/3))*cols*3+cc*3+q9%3)*4;want9[q9*3]=d3[o9];want9[q9*3+1]=d3[o9+1];want9[q9*3+2]=d3[o9+2]}
+      for(var k=0;k<n;k++){
+        var d=use[k]*pen,ko=k*27;
+        for(var m=0;m<27&&d<bd;m+=3){var dr=sig[ko+m]-want9[m],dg=sig[ko+m+1]-want9[m+1],db2=sig[ko+m+2]-want9[m+2];d+=dr*dr*0.3+dg*dg*0.59+db2*db2*0.11}
+        if(d<bd){bd=d;best=k}
+      }
       pick[c]=best;use[best]++;
     }
     var x=mc.getContext('2d');x.imageSmoothingEnabled=true;x.fillStyle='#000';x.fillRect(0,0,mc.width,mc.height);
-    var gap=Math.max(1,Math.round(dpr)),byPhoto={};
+    var gap=Math.max(1,Math.round(dpr*0.5)),byPhoto={};
     function cell(c,src,sx,sy,sw,sh){
       var cx=(c%cols)*s,cy=Math.floor(c/cols)*s;
       x.globalAlpha=1;x.drawImage(src,sx,sy,sw,sh,cx,cy,s-gap,s-gap);
-      // lay the real picture, in full detail, softly over the photo: eyes and mouth stay readable inside big tiles
-      if(wgt[c]>0){x.globalAlpha=tint*wgt[c];x.drawImage(target,sx0+(c%cols)/cols*sw0,sy0+Math.floor(c/cols)/rows*sh0,sw0/cols,sh0/rows,cx,cy,s-gap,s-gap)}
+      if(tint>0&&wgt[c]>0){x.globalAlpha=tint*wgt[c];x.fillStyle='rgb('+td[c*4]+','+td[c*4+1]+','+td[c*4+2]+')';x.fillRect(cx,cy,s-gap,s-gap)}
       x.globalAlpha=1;
     }
     for(c=0;c<cells;c++){
-      var p=pick[c];(byPhoto[p]=byPhoto[p]||[]).push(c);
+      var en=all[pick[c]];
+      if(en.s!==undefined){cell(c,sheets[en.s],(en.i%PCOLS)*PT,Math.floor(en.i/PCOLS)*PT,PT,PT);continue}
+      var p=en.own;(byPhoto[p]=byPhoto[p]||[]).push(c);
       cell(c,atlas,(p%ACOLS)*SMALL,Math.floor(p/ACOLS)*SMALL,SMALL,SMALL);
     }
     mosaicOn=true;mc.className='on';$('head').style.opacity='0';
@@ -428,13 +466,15 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
   $('tgo').addEventListener('click',function(){var n=$('tq').value.trim();if(!n)return;$('tstat').textContent='Looking up...';lookup(n).catch(function(e){$('tstat').textContent=e.message||'Could not load.'})});
   $('tfile').addEventListener('change',function(){var f=this.files[0];if(!f)return;viaImg(f).then(function(im){setTarget(im,'')});this.value=''});
   $('tint').value=tint;$('tintv').textContent=tint.toFixed(2);
-  $('tint').addEventListener('input',function(){tint=parseFloat(this.value)||0.5;$('tintv').textContent=tint.toFixed(2);try{localStorage.setItem('ph-tint',String(tint))}catch(e){}});
+  $('tint').addEventListener('input',function(){tint=parseFloat(this.value)||0;$('tintv').textContent=tint.toFixed(2);try{localStorage.setItem('ph-tint2',String(tint))}catch(e){}});
+  $('usepool').checked=usePool;
+  $('usepool').addEventListener('change',function(){usePool=this.checked;try{localStorage.setItem('ph-pool',usePool?'1':'0')}catch(e){}render(true)});
   $('mcols').value=mcols;$('mcolsv').textContent=mcols;
-  $('mcols').addEventListener('input',function(){mcols=parseInt(this.value,10)||24;$('mcolsv').textContent=mcols;try{localStorage.setItem('ph-cols',String(mcols))}catch(e){}});
+  $('mcols').addEventListener('input',function(){mcols=parseInt(this.value,10)||40;$('mcolsv').textContent=mcols;try{localStorage.setItem('ph-cols2',String(mcols))}catch(e){}});
   document.addEventListener('contextmenu',function(e){if($('notes').hidden)e.preventDefault()});
   window.addEventListener('resize',function(){render(false);if(mosaicOn)showMosaic()});
 
-  openDB().then(loadMeta).then(loadAtlas).then(function(){render(true)}).catch(function(){$('empty').hidden=false});
+  openDB().then(loadMeta).then(loadAtlas).catch(function(){}).then(function(){render(true);loadPool()});
 })();
 </script>
 </body>
