@@ -87,7 +87,7 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
 </div>
 
 <div id="notes" hidden>
-  <h1>Performer notes <span id="ver" style="font-size:13px;color:var(--muted)">v1</span></h1>
+  <h1>Performer notes <span id="ver" style="font-size:13px;color:var(--muted)">v2</span></h1>
   <p>Hold the word Library for two seconds to open this page. Nobody else should see it.</p>
   <h2>1. Your photos</h2>
   <p>Add a few hundred photos or more. They stay on this phone and are never uploaded. The more you add, and the more varied their colours, the better the face looks.</p>
@@ -111,6 +111,9 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
   <h2>Strength of the face</h2>
   <p>Higher is a clearer face but the small photos look more tinted. Lower keeps the photos natural.</p>
   <input id="tint" type="range" min="0.15" max="0.8" step="0.05"> <span id="tintv"></span>
+  <h2>Photos across the face</h2>
+  <p>Fewer means bigger photos and a rougher face. More means a sharper face made of tiny photos.</p>
+  <input id="mcols" type="range" min="12" max="60" step="2"> <span id="mcolsv"></span>
   <br><button class="nb" id="closeNotes" type="button">Close</button>
 </div>
 
@@ -119,7 +122,8 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
   var $=function(id){return document.getElementById(id)};
   var BIG=192,SMALL=32,ACOLS=64,MAXP=4000;
   var photos=[],atlas=null,atlasURL='',atlasRows=1,db=null;
-  var LEVELS=[3,5,9,15,25],level=0,target=null,targetName='',tint=0.5,mosaicOn=false;
+  var LEVELS=[3,5,9,15,25],level=0,target=null,targetName='',tint=0.5,mosaicOn=false,mcols=24,mtok=0;
+  try{var cv=parseInt(localStorage.getItem('ph-cols'),10);if(cv>=10)mcols=cv}catch(e){}
   try{var tv=parseFloat(localStorage.getItem('ph-tint'));if(tv>0)tint=tv}catch(e){}
 
   // ---------- storage: thumbnails stay on the phone ----------
@@ -262,7 +266,7 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
     if(!target||!photos.length||!atlas)return;
     var dpr=Math.min(3,window.devicePixelRatio||1),W=window.innerWidth,H=window.innerHeight;
     mc.width=Math.round(W*dpr);mc.height=Math.round(H*dpr);
-    var cols=W>H?64:46,s=mc.width/cols,rows=Math.ceil(mc.height/s);
+    var cols=W>H?Math.round(mcols*W/H):mcols,s=mc.width/cols,rows=Math.ceil(mc.height/s);
     // the face, cut to the screen's shape, as one colour per cell
     var tcv=document.createElement('canvas');tcv.width=cols;tcv.height=rows;var tc=tcv.getContext('2d');
     var tw=target.width,th=target.height,ar=cols/rows,sw=tw,sh=tw/ar;
@@ -281,15 +285,30 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
       pick[c]=best;use[best]++;
     }
     var x=mc.getContext('2d');x.imageSmoothingEnabled=true;x.fillStyle='#000';x.fillRect(0,0,mc.width,mc.height);
-    var gap=Math.max(1,Math.round(dpr*0.5));
-    for(c=0;c<cells;c++){
-      var cx=(c%cols)*s,cy=Math.floor(c/cols)*s,p=pick[c];
-      x.globalAlpha=1;x.drawImage(atlas,(p%ACOLS)*SMALL,Math.floor(p/ACOLS)*SMALL,SMALL,SMALL,cx,cy,s-gap,s-gap);
+    var gap=Math.max(1,Math.round(dpr)),byPhoto={};
+    function cell(c,src,sx,sy,sw,sh){
+      var cx=(c%cols)*s,cy=Math.floor(c/cols)*s;
+      x.globalAlpha=1;x.drawImage(src,sx,sy,sw,sh,cx,cy,s-gap,s-gap);
       x.globalAlpha=tint;x.fillStyle='rgb('+td[c*4]+','+td[c*4+1]+','+td[c*4+2]+')';x.fillRect(cx,cy,s-gap,s-gap);
+      x.globalAlpha=1;
     }
-    x.globalAlpha=1;mosaicOn=true;mc.className='on';$('head').style.opacity='0';
+    for(c=0;c<cells;c++){
+      var p=pick[c];(byPhoto[p]=byPhoto[p]||[]).push(c);
+      cell(c,atlas,(p%ACOLS)*SMALL,Math.floor(p/ACOLS)*SMALL,SMALL,SMALL);
+    }
+    mosaicOn=true;mc.className='on';$('head').style.opacity='0';
+    // the tiles are big now, so swap in the sharp thumbnails as they load
+    var tok=++mtok,keys=Object.keys(byPhoto),ki=0;
+    function sharpen(){
+      if(tok!==mtok||ki>=keys.length)return;
+      var k=+keys[ki++],ph=photos[k];
+      req(tx('p','readonly').get(ph.id)).then(function(r){return r&&r.b?decode(r.b):null}).then(function(bm){
+        if(bm&&tok===mtok){var w=bm.width||bm.naturalWidth,h=bm.height||bm.naturalHeight;byPhoto[k].forEach(function(c){cell(c,bm,0,0,w,h)});if(bm.close)bm.close()}
+      }).catch(function(){}).then(sharpen);
+    }
+    for(var q=0;q<6;q++)sharpen();
   }
-  function hideMosaic(){if(!mosaicOn)return;mosaicOn=false;mc.className='';$('head').style.opacity=''}
+  function hideMosaic(){if(!mosaicOn)return;mtok++;mosaicOn=false;mc.className='';$('head').style.opacity=''}
 
   // ---------- the face ----------
   function setTarget(img,name){
@@ -354,6 +373,8 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
   $('tfile').addEventListener('change',function(){var f=this.files[0];if(!f)return;viaImg(f).then(function(im){setTarget(im,'')});this.value=''});
   $('tint').value=tint;$('tintv').textContent=tint.toFixed(2);
   $('tint').addEventListener('input',function(){tint=parseFloat(this.value)||0.5;$('tintv').textContent=tint.toFixed(2);try{localStorage.setItem('ph-tint',String(tint))}catch(e){}});
+  $('mcols').value=mcols;$('mcolsv').textContent=mcols;
+  $('mcols').addEventListener('input',function(){mcols=parseInt(this.value,10)||24;$('mcolsv').textContent=mcols;try{localStorage.setItem('ph-cols',String(mcols))}catch(e){}});
   document.addEventListener('contextmenu',function(e){if($('notes').hidden)e.preventDefault()});
   window.addEventListener('resize',function(){if(mosaicOn)showMosaic()});
 
