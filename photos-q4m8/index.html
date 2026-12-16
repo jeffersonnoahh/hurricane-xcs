@@ -24,12 +24,9 @@ html{background:var(--bg);overscroll-behavior:none}
 body{background:var(--bg);color:var(--fg);font-family:var(--ui);overflow:hidden;
   -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:pointer}
-#lib{position:absolute;inset:0;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:none}
+#gcv{position:absolute;inset:0;width:100%;height:100%;z-index:0;background:#000}
+#lib{position:absolute;inset:0;z-index:1;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:none}
 #lib::-webkit-scrollbar{display:none}
-#grid{display:grid;gap:2px;padding-bottom:120px}
-#grid.dense{gap:1px}
-.t{aspect-ratio:1;background-color:#111;background-repeat:no-repeat;position:relative;overflow:hidden}
-.t img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
 #head{position:absolute;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top,0px) + 14px) 16px 26px;z-index:3;pointer-events:none;
   background:linear-gradient(rgba(0,0,0,.6),rgba(0,0,0,0))}
 #head h1{margin:0;font-size:30px;font-weight:700;letter-spacing:.01em;pointer-events:auto;display:inline-block}
@@ -70,7 +67,8 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
 </head>
 <body>
 
-<div id="lib"><div id="grid"></div></div>
+<canvas id="gcv"></canvas>
+<div id="lib"><div id="spacer"></div></div>
 <canvas id="mosaic"></canvas>
 <div id="head"><h1 id="title">Library</h1><p id="sub"></p></div>
 <div id="empty" hidden><b>No Photos</b><span>Hold the word Library for two seconds to set up.</span></div>
@@ -87,7 +85,7 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
 </div>
 
 <div id="notes" hidden>
-  <h1>Performer notes <span id="ver" style="font-size:13px;color:var(--muted)">v2</span></h1>
+  <h1>Performer notes <span id="ver" style="font-size:13px;color:var(--muted)">v3</span></h1>
   <p>Hold the word Library for two seconds to open this page. Nobody else should see it.</p>
   <h2>1. Your photos</h2>
   <p>Add a few hundred photos or more. They stay on this phone and are never uploaded. The more you add, and the more varied their colours, the better the face looks.</p>
@@ -213,50 +211,87 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
   }
   function wipe(){
     return Promise.all([req(tx('p','readwrite').clear()),req(tx('k','readwrite').clear())]).then(function(){
-      photos=[];atlas=null;atlasURL='';$('prog').textContent='Library is empty.';render(true)});
+      photos=[];atlas=null;atlasURL='';cache.clear();$('prog').textContent='Library is empty.';render(true)});
   }
 
-  // ---------- the library grid ----------
-  var grid=$('grid'),lib=$('lib'),io=null,urls={};
+  // ---------- the library grid: one canvas, so zooming never shows empty tiles ----------
+  var lib=$('lib'),spacer=$('spacer'),gc=$('gcv'),gx=gc.getContext('2d'),dpr=1,VW=0,VH=0;
+  var cache=new Map(),loading={},queue=[],active=0,anim=null,dirty=false;
+  function size(){dpr=Math.min(3,window.devicePixelRatio||1);VW=lib.clientWidth;VH=lib.clientHeight;gc.width=Math.round(VW*dpr);gc.height=Math.round(VH*dpr)}
+  function geom(cols){var gap=cols>=15?1:2,cs=(VW-gap*(cols-1))/cols;return {cols:cols,gap:gap,cs:cs,pitch:cs+gap,rows:Math.ceil(photos.length/cols)}}
+  function curCols(){return LEVELS[Math.min(level,LEVELS.length-1)]}
+  function want(id){
+    if(loading[id]||cache.has(id))return;loading[id]=1;queue.push(id);
+    if(queue.length>260){delete loading[queue.shift()]}
+    pump();
+  }
+  function pump(){
+    while(active<6&&queue.length){(function(id){
+      active++;
+      req(tx('p','readonly').get(id)).then(function(r){return r&&r.b?decode(r.b):null}).then(function(bm){
+        if(bm){cache.set(id,bm);if(cache.size>320){var k=cache.keys().next().value,o=cache.get(k);cache.delete(k);if(o&&o.close)o.close()}}
+      }).catch(function(){}).then(function(){active--;delete loading[id];redraw();pump()});
+    })(queue.pop())}
+  }
+  function drawLayout(g,scroll,scale,alpha){
+    if(alpha<=0||!atlas)return;
+    var ax=VW/2,ay=VH/2;
+    gx.save();gx.globalAlpha=alpha;
+    gx.setTransform(dpr*scale,0,0,dpr*scale,dpr*(ax-ax*scale),dpr*(ay-ay*scale));
+    var top=(0-ay)/scale+ay+scroll,bot=(VH-ay)/scale+ay+scroll;
+    var r0=Math.max(0,Math.floor(top/g.pitch)),r1=Math.min(g.rows-1,Math.floor(bot/g.pitch));
+    var px=g.cs*scale*dpr,sharp=px>40,n=photos.length;
+    for(var r=r0;r<=r1;r++)for(var c=0;c<g.cols;c++){
+      var i=r*g.cols+c;if(i>=n)break;
+      var x=c*g.pitch,y=r*g.pitch-scroll,ph=photos[i],bm=sharp?cache.get(ph.id):null;
+      if(bm)gx.drawImage(bm,x,y,g.cs,g.cs);
+      else{gx.drawImage(atlas,(i%ACOLS)*SMALL+0.5,Math.floor(i/ACOLS)*SMALL+0.5,SMALL-1,SMALL-1,x,y,g.cs,g.cs);if(sharp&&!anim)want(ph.id)}
+    }
+    gx.restore();
+  }
+  function frame(){
+    dirty=false;
+    gx.setTransform(1,0,0,1,0,0);gx.globalAlpha=1;gx.fillStyle='#000';gx.fillRect(0,0,gc.width,gc.height);
+    if(!photos.length)return;
+    var g=geom(curCols());
+    if(anim){
+      var t=Math.min(1,(performance.now()-anim.t0)/anim.dur),e=1-Math.pow(1-t,3);
+      var k=g.pitch/anim.g.pitch,so=1+(k-1)*e,sn=so/k;   // old layout scale, new layout scale
+      if(k<1){drawLayout(g,lib.scrollTop,sn,1);drawLayout(anim.g,anim.scroll,so,1-e)}   // zooming out
+      else{drawLayout(anim.g,anim.scroll,so,1);drawLayout(g,lib.scrollTop,sn,e)}        // zooming in
+      if(t>=1)anim=null;
+      redraw();
+    }else drawLayout(g,lib.scrollTop,1,1);
+  }
+  function redraw(){if(dirty)return;dirty=true;requestAnimationFrame(frame)}
+  function segs(){
+    Array.prototype.forEach.call(document.querySelectorAll('.seg button'),function(b){var l=+b.getAttribute('data-l');b.className=(l===0&&level<=1)||(l===2&&(level===2||level===3))||(l===4&&level>=4)?'on':''});
+  }
   function render(toBottom){
-    var cols=LEVELS[Math.min(level,LEVELS.length-1)];
+    size();
     $('empty').hidden=photos.length>0;
     $('sub').textContent=photos.length?photos.length.toLocaleString('en-US')+' Photos':'';
-    grid.className=cols>=15?'dense':'';
-    grid.style.gridTemplateColumns='repeat('+cols+',1fr)';
-    if(io)io.disconnect();
-    var h='',bx=ACOLS*100,by=atlasRows*100;
-    for(var i=0;i<photos.length;i++){
-      var px=ACOLS>1?(i%ACOLS)/(ACOLS-1)*100:0,py=atlasRows>1?Math.floor(i/ACOLS)/(atlasRows-1)*100:0;
-      h+='<div class="t" data-i="'+i+'" style="background-position:'+px.toFixed(3)+'% '+py.toFixed(3)+'%"></div>';
-    }
-    grid.innerHTML=h;
-    grid.style.setProperty('--a','url('+atlasURL+')');
-    var st=$('dyn');if(!st){st=document.createElement('style');st.id='dyn';document.head.appendChild(st)}
-    st.textContent='.t{background-image:url('+atlasURL+');background-size:'+bx+'% '+by+'%}';
-    // sharp thumbnails only where the tiles are big enough to need them
-    if(cols<=9&&window.IntersectionObserver){
-      io=new IntersectionObserver(function(es){es.forEach(function(e){
-        if(!e.isIntersecting||e.target.firstChild)return;
-        var i=+e.target.getAttribute('data-i'),p=photos[i];if(!p)return;
-        var put=function(u){if(e.target.firstChild)return;var im=new Image();im.decoding='async';im.src=u;e.target.appendChild(im)};
-        if(urls[p.id])put(urls[p.id]);
-        else req(tx('p','readonly').get(p.id)).then(function(r){if(r&&r.b){urls[p.id]=URL.createObjectURL(r.b);put(urls[p.id])}});
-      })},{root:lib,rootMargin:'300px'});
-      Array.prototype.forEach.call(grid.children,function(el){io.observe(el)});
-    }
+    var g=geom(curCols());spacer.style.height=(g.rows*g.pitch+120)+'px';
     if(toBottom)lib.scrollTop=lib.scrollHeight;
-    Array.prototype.forEach.call(document.querySelectorAll('.seg button'),function(b){b.className=(+b.getAttribute('data-l')===level||(level>4&&b.getAttribute('data-l')==='4')||(level===1&&b.getAttribute('data-l')==='0')||(level===3&&b.getAttribute('data-l')==='2'))?'on':''});
+    segs();redraw();
   }
+  lib.addEventListener('scroll',redraw,{passive:true});
   function setLevel(n){
     var max=target?LEVELS.length:LEVELS.length-1;
     n=Math.max(0,Math.min(max,n));
     if(n===level)return;
-    var wasBottom=lib.scrollTop+lib.clientHeight>=lib.scrollHeight-40,frac=lib.scrollHeight>lib.clientHeight?lib.scrollTop/(lib.scrollHeight-lib.clientHeight):1;
-    level=n;
-    if(level===LEVELS.length){showMosaic();return}
-    hideMosaic();render(false);
-    lib.scrollTop=wasBottom?lib.scrollHeight:frac*(lib.scrollHeight-lib.clientHeight);
+    if(n===LEVELS.length){level=n;segs();showMosaic();return}
+    var was=mosaicOn,og=geom(curCols()),os=lib.scrollTop;
+    level=n;hideMosaic();
+    var g=geom(curCols());
+    if(!was&&g.cols!==og.cols){
+      // keep the photo in the middle of the screen in the middle
+      var idx=Math.min(photos.length-1,Math.floor((os+VH/2)/og.pitch)*og.cols+Math.floor(og.cols/2));
+      spacer.style.height=(g.rows*g.pitch+120)+'px';
+      lib.scrollTop=Math.max(0,(Math.floor(idx/g.cols)+0.5)*g.pitch-VH/2);
+      anim={g:og,scroll:os,t0:performance.now(),dur:340};
+    }
+    segs();redraw();
   }
   window.__level=function(n){setLevel(n)};window.__state=function(){return {level:level,photos:photos.length,target:!!target,name:targetName,mosaic:mosaicOn}};
 
@@ -376,7 +411,7 @@ button{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:poin
   $('mcols').value=mcols;$('mcolsv').textContent=mcols;
   $('mcols').addEventListener('input',function(){mcols=parseInt(this.value,10)||24;$('mcolsv').textContent=mcols;try{localStorage.setItem('ph-cols',String(mcols))}catch(e){}});
   document.addEventListener('contextmenu',function(e){if($('notes').hidden)e.preventDefault()});
-  window.addEventListener('resize',function(){if(mosaicOn)showMosaic()});
+  window.addEventListener('resize',function(){render(false);if(mosaicOn)showMosaic()});
 
   openDB().then(loadMeta).then(loadAtlas).then(function(){render(true)}).catch(function(){$('empty').hidden=false});
 })();
