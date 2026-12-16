@@ -13,7 +13,12 @@ var _ACT_EXCLUDE = ['Live tiktok', 'Shopee live'];
 var _WARN_EXCLUDE = ['Tokopedia', 'Live tiktok', 'Shopee live', 'Shopee', 'TIKTOK'];   // sama dengan app.js
 function _low(s) { return String(s == null ? '' : s).trim().toLowerCase(); }
 function _isLeader(sp) { return _LEADERS.some(function (x) { return _low(x) === _low(sp); }); }
-function _isActExcluded(sp) { return _ACT_EXCLUDE.some(function (x) { return _low(x) === _low(sp); }) || _isLeader(sp); }
+var _ACT_EXCLUDE_TEAMS = ['TEAM TIKTOK LIVE'];   // host TikTok live: tidak lapor chat/call/follow-up (2026-12-03)
+function _inActExclTeam(sp) {
+  var n = _low(sp); if (!n) return false;
+  return Object.keys(TM || {}).some(function (t) { return _ACT_EXCLUDE_TEAMS.some(function (x) { return _low(x) === _low(t); }) && ((TM[t] || {}).m || []).some(function (m) { return _low(m) === n; }); });
+}
+function _isActExcluded(sp) { return _ACT_EXCLUDE.some(function (x) { return _low(x) === _low(sp); }) || _isLeader(sp) || _inActExclTeam(sp); }
 function _isWarnExcluded(sp) { return _WARN_EXCLUDE.some(function (x) { return _low(x) === _low(sp); }); }
 
 window.DATA_NS = '';

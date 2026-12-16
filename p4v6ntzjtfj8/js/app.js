@@ -1371,8 +1371,8 @@
   function walletOpts(sel) { return S.wallets.filter(function (w) { return !w.hidden || w.id === sel; }).map(function (w) { return '<option value="' + esc(w.id) + '"' + (w.id === sel ? ' selected' : '') + '>' + esc(w.icon + ' ' + w.name) + '</option>'; }).join(''); }
   function addTx(o) { var t = Object.assign({ id: uid(), toWallet: '', time: hm(new Date()), note: '', merchant: '', src: 'manual', created: Date.now() }, o); S.tx.push(t); return t; }
 
-  function debtSheet(d, dir) {
-    var isNew = !d;
+  function debtSheet(d, dir, asNew) {
+    var isNew = !d || !!asNew;
     d = d || { id: uid(), dir: dir || 'in', person: '', title: '', amount: 0, created: today(), due: '', tags: '', notes: '', wallet: S.settings.bcaWallet || (S.wallets[0] || {}).id, payments: [], ts: Date.now() };
     openSheet('<h3>' + (isNew ? 'New record' : 'Edit record') + '</h3>' +
       '<div class="seg d-seg" id="nDir" style="--x:' + (d.dir === 'in' ? '0%' : '100%') + '"><button data-d="in" class="' + (d.dir === 'in' ? 'on' : '') + '">Owed to me</button><button data-d="out" class="' + (d.dir === 'out' ? 'on' : '') + '">I owe</button><i class="seg-ind"></i></div>' +
@@ -1396,6 +1396,23 @@
         r.querySelector('#nSave').onclick = function () {
           var person = r.querySelector('#nPerson').value.trim(), a = parseNum(amt.value);
           if (!person) { toast('Who is it?'); return; } if (!a) { toast('Enter the amount'); return; }
+          // Same person already has an open record the other way round: this is most likely them paying it back, not a new debt.
+          if (isNew && !d._dupOk) {
+            var other = S.debts.filter(function (x) { return x.dir !== dirNow && dOpen(x) && String(x.person).trim().toLowerCase() === person.toLowerCase(); })[0];
+            if (other) {
+              var oin = other.dir === 'in', orem = dRemain(other);
+              openSheet('<h3>' + (oin ? 'Did ' + esc(other.person) + ' pay you back?' : 'Are you paying ' + esc(other.person) + ' back?') + '</h3>' +
+                '<p class="muted" style="text-align:center;margin:-4px 0 14px">' + (oin ? esc(other.person) + ' already owes you ' : 'You already owe ' + esc(other.person) + ' ') + '<b>' + money(orem) + '</b>' + (other.title ? ' for “' + esc(other.title) + '”' : '') + '.</p>' +
+                '<button class="btn primary block" id="dupPay">' + (oin ? 'Yes, record ' + esc(other.person) + '’s payment' : 'Yes, record my repayment') + '</button>' +
+                '<button class="btn block" id="dupNew">No, ' + (oin ? 'I really owe ' + esc(other.person) + ' money' : esc(other.person) + ' really owes me money') + '</button>',
+                function (r2) {
+                  r2.querySelector('#dupPay').onclick = function () { haptic(); closeSheet(); setTimeout(function () { paySheet(other, Math.min(a, orem)); }, 320); };
+                  r2.querySelector('#dupNew').onclick = function () { haptic(); closeSheet(); setTimeout(function () { var nd = Object.assign({}, d, { dir: dirNow, person: person, title: r.querySelector('#nTitle').value.trim(), amount: a, created: r.querySelector('#nDate').value || today(), due: r.querySelector('#nDue').value, _dupOk: 1 }); debtSheetDup(nd, !!(r.querySelector('#nMove') || {}).checked); }, 320); };
+                });
+              return;
+            }
+          }
+          delete d._dupOk;
           Object.assign(d, { dir: dirNow, person: person, title: r.querySelector('#nTitle').value.trim(), amount: a, created: r.querySelector('#nDate').value || today(), due: r.querySelector('#nDue').value, wallet: r.querySelector('#nWallet').value, tags: r.querySelector('#nTags').value.trim(), notes: r.querySelector('#nNotes').value.trim(), phone: r.querySelector('#nPhone').value.trim() });
           if (!isNew && d.startTx) S.tx.forEach(function (t) { if (t.id === d.startTx) { t.amount = a; t.wallet = d.wallet; t.date = d.created; t.merchant = person; } });
           if (isNew) {
@@ -1408,7 +1425,8 @@
       });
   }
 
-  function paySheet(d) {
+  function debtSheetDup(nd, move) { debtSheet(nd, nd.dir, true); setTimeout(function () { var mv = $('nMove'); if (mv) mv.checked = move; }, 50); }
+  function paySheet(d, preAmt) {
     if (!d) return;
     var rem = dRemain(d), inn = d.dir === 'in';
     openSheet('<h3>' + (inn ? 'Record payment' : 'Record repayment') + '</h3>' +
@@ -1417,18 +1435,40 @@
       '<div class="amt-wrap"><span>Rp</span><input class="amt-input" id="pAmt" inputmode="numeric" placeholder="0"></div>' +
       '<div class="quick-amts"><button type="button" data-a="' + rem + '">Full ' + money(rem, { rp: false }) + '</button><button type="button" data-a="' + Math.round(rem / 2) + '">50%</button><button type="button" data-a="' + Math.round(rem / 4) + '">25%</button></div>' +
       '<div class="two"><label class="fld">Date<input id="pDate" type="date" value="' + today() + '"></label><label class="fld">' + (inn ? 'Received into' : 'Paid from') + '<select id="pWallet">' + walletOpts(d.wallet) + '</select></label></div>' +
+      '<div id="pLink"></div>' +
       '<label class="fld">Note (optional)<input id="pNote" placeholder="e.g. transfer from BCA"></label>' +
       '<button class="btn primary block" id="pSave">Save payment</button>',
       function (r) {
-        var amt = r.querySelector('#pAmt'); fmtInput(amt);
+        var amt = r.querySelector('#pAmt'); fmtInput(amt); if (preAmt) amt.value = (+preAmt).toLocaleString('id-ID');
         setTimeout(function () { amt.focus(); }, 380);
-        r.querySelector('.quick-amts').onclick = function (e) { var b = e.target.closest('button'); if (b) { amt.value = (+b.dataset.a).toLocaleString('id-ID'); haptic(); } };
+        // A transaction already logged for this payment (same amount, not linked yet): use it instead of taking the money twice.
+        var linkT = null, lastA = -1;
+        function findLink(a) {
+          if (!a) return null; var t0 = Date.now() - 62 * 864e5, best = null;
+          S.tx.forEach(function (t) {
+            if (t.debtId || t.amount !== a || t.type === 'transfer') return;
+            if (inn ? !flowIn(t) : flowIn(t)) return;
+            if (new Date(t.date).getTime() < t0) return;
+            var named = d.person && (String(t.merchant || '') + ' ' + String(t.note || '')).toLowerCase().indexOf(String(d.person).toLowerCase()) !== -1;
+            var sc = (named ? 1e13 : 0) + new Date(t.date).getTime();
+            if (!best || sc > best.sc) best = { t: t, sc: sc };
+          });
+          return best && best.t;
+        }
+        function paintLink() {
+          var a = parseNum(amt.value); if (a === lastA) return; lastA = a; linkT = findLink(a);
+          r.querySelector('#pLink').innerHTML = linkT ? '<label class="set-row plain p-link"><span class="grow small"><b>Already logged</b> · ' + fmtDate(linkT.date) + ' · ' + esc(wallet(linkT.wallet).name) + (linkT.merchant || linkT.note ? ' · ' + esc(linkT.merchant || linkT.note) : '') + '<span class="sub">Use it, so the money isn’t taken out twice</span></span><input type="checkbox" class="switch" id="pUse" checked></label>' : '';
+        }
+        amt.addEventListener('input', paintLink); amt.addEventListener('change', paintLink); var lt = setInterval(function () { if (!document.body.contains(amt)) clearInterval(lt); else paintLink(); }, 400); paintLink();
+        r.querySelector('.quick-amts').onclick = function (e) { var b = e.target.closest('button'); if (b) { amt.value = (+b.dataset.a).toLocaleString('id-ID'); haptic(); paintLink(); } };
         r.querySelector('#pSave').onclick = function () {
           var a = parseNum(amt.value); if (!a) { toast('Enter the amount'); return; }
+          paintLink(); var use = linkT && r.querySelector('#pUse') && r.querySelector('#pUse').checked;
           if (a > rem && !confirm('This is more than the remaining ' + 'Rp ' + fmt(rem) + '. Save anyway?')) return;
           var date = r.querySelector('#pDate').value || today(), w = r.querySelector('#pWallet').value, note = r.querySelector('#pNote').value.trim();
-          var t = d.prebooked ? { id: null } : addTx({ type: d.earned ? 'income' : 'debt', cat: d.earned ? (d.incomeCat || 'other_in') : inn ? 'debt_collection' : 'repayment', amount: a, wallet: w, date: date, merchant: d.person, note: note || d.title, debtId: d.id });
-          d.payments = d.payments || []; d.payments.push({ id: uid(), amount: a, date: date, wallet: w, note: note, txId: t.id });
+          if (use) { linkT.debtId = d.id; date = linkT.date; w = linkT.wallet; }
+          var t = use ? linkT : d.prebooked ? { id: null } : addTx({ type: d.earned ? 'income' : 'debt', cat: d.earned ? (d.incomeCat || 'other_in') : inn ? 'debt_collection' : 'repayment', amount: a, wallet: w, date: date, merchant: d.person, note: note || d.title, debtId: d.id });
+          d.payments = d.payments || []; d.payments.push({ id: uid(), amount: a, date: date, wallet: w, note: note, txId: t.id, linked: use ? true : undefined });
           var done = dPaid(d) >= d.amount;
           haptic(); save(); closeSheet(); renderAll();
           toast(done ? (inn ? 'Fully paid 🎉' : 'All paid back 🎉') : 'Payment saved ✓');
@@ -2089,7 +2129,8 @@
         if ((b = r.querySelector('#ddReopen'))) b.onclick = function () { delete d.closed; if (d.unbookTx) { S.tx = S.tx.filter(function (t) { return t.id !== d.unbookTx; }); delete d.unbookTx; } save(); closeSheet(); renderAll(); toast('Reopened'); };
         r.querySelector('#ddDel').onclick = function () {
           if (!confirm('Delete this record and its ' + (d.payments || []).length + ' payment(s)? Linked wallet transactions are removed too.')) return;
-          var ids = (d.payments || []).map(function (x) { return x.txId; }).concat(d.startTx ? [d.startTx] : []).concat(d.bookTx && d.ownBook ? [d.bookTx] : []).concat(d.unbookTx ? [d.unbookTx] : []);
+          (d.payments || []).forEach(function (x) { if (x.linked) S.tx.forEach(function (t) { if (t.id === x.txId) delete t.debtId; }); });
+          var ids = (d.payments || []).filter(function (x) { return !x.linked; }).map(function (x) { return x.txId; }).concat(d.startTx ? [d.startTx] : []).concat(d.bookTx && d.ownBook ? [d.bookTx] : []).concat(d.unbookTx ? [d.unbookTx] : []);
           if (d.bookTx && !d.ownBook) S.tx.forEach(function (t) { if (t.id === d.bookTx) delete t.debtId; });
           S.tx = S.tx.filter(function (t) { return ids.indexOf(t.id) === -1; });
           S.debts = S.debts.filter(function (x) { return x.id !== d.id; });
@@ -2100,7 +2141,8 @@
           if (!confirm('Delete this payment? Its wallet transaction is removed too.')) return;
           var pay = d.payments.filter(function (y) { return y.id === x.dataset.delpay; })[0];
           d.payments = d.payments.filter(function (y) { return y !== pay; });
-          if (pay) S.tx = S.tx.filter(function (t) { return t.id !== pay.txId; });
+          if (pay && pay.linked) S.tx.forEach(function (t) { if (t.id === pay.txId) delete t.debtId; });
+          else if (pay) S.tx = S.tx.filter(function (t) { return t.id !== pay.txId; });
           save(); renderAll(); debtDetail(d);
         });
       });
@@ -2592,6 +2634,7 @@
           });
           var rem = root.querySelector('#fRemember');
           if (rem && rem.checked && t.merchant && t.cat && t.cat !== oldCat) learnRule(t.merchant, t.cat);
+          if (!isNew && t.cat !== oldCat) t.userCat = 1; // you picked this category yourself: automatic sorting never changes it
           t.files = files; if (!files.length) delete t.files;
           if (t.debtId) S.debts.forEach(function (d) { if (d.bookTx === t.id) d.files = files; });
           if (isNew) S.tx.push(t);
@@ -2628,12 +2671,47 @@
     S.rules.unshift({ kw: kw, cat: catId });
   }
 
+  // Words that tell what kind of place a merchant is (checked after your own rules and your past choices).
+  var SMART = [
+    ['food', /\b(kitchen|dapur|sushi|ramen|sukiyaki|shabu|yakiniku|izakaya|omakase|hot ?pot|bbq|grill|steak|burger|pizza|pasta|osteria|trattoria|bistro|brasserie|dining|eatery|resto|restaurant|restoran|rumah makan|warung|warteg|kedai|depot|kuliner|bakmi|mie|mi ayam|noodle|dim ?sum|nasi|rice|bowl|ayam|chicken|bebek|sate|satay|seafood|crab|kepiting|ikan|padang|soto|bakso|martabak|roti|bread|bakery|boulangerie|patisserie|cake|donut|dessert|gelato|ice ?cream|es krim|coffee|kopi|cafe|caf[eé]|brew|espresso|roast|tea|teh|boba|chagee|chatime|mixue|starbucks|janji jiwa|fore|tomoro|latteria|minuman|juice|jus|smoothie|food|makan|gastronomi|hunan|kfc|mcd|mcdonald|burger king|hokben|yoshinoya|sour sally|old chang kee|holycow|pepper lunch|solaria|marugame|genki|sushi tei|ichiban|bakerzin|j\.?co|dunkin|breadtalk|tous les jours)\b/],
+    ['health', /\b(klinik|clinic|rs|rsia|rsu|hospital|rumah sakit|apotek|apotik|pharmacy|farmasi|k24|kimia farma|guardian|watsons|century|medika|medical|medis|dokter|dr|dental|gigi|lab|laboratorium|prodia|siloam|mayapada|pondok indah|mitra keluarga|hermina|eka hospital|gym|fitness|fitnes|yoga|pilates|physio|fisio|vitamin|optik|optical|healthy|health)\b/],
+    ['personal_items', /\b(salon|beauty|spa|barber|barbershop|nail|lash|brow|rejuve|skin|aesthetic|estetika|derma|kosmetik|cosmetic|sephora|sociolla|massage|pijat|refleksi|karada|sukhavita)\b/],
+    ['shopping', /\b(mart|circle k|lawson|family ?mart|alfamidi|7 ?eleven|supermarket|hypermart|ranch|grand lucky|lotte|aeon|hero|transmart|carrefour|superindo|farmers|uniqlo|zara|h ?& ?m|cotton on|ikea|ace hardware|informa|miniso|daiso|gramedia|store|shop|toko|boutique|fashion|optik)\b/],
+    ['bills', /\b(pln|pdam|listrik|token listrik|ipl|iuran|bpjs)\b/]
+  ];
+  function mKey(m) { return String(m || '').toLowerCase().replace(/\b(ho|qris|pt|cv|tbk|id|jkt|jak\d*)\b/g, ' ').replace(/[^a-z0-9 ]/g, ' ').trim().split(/\s+/).slice(0, 2).join(' '); }
+  var HIST = null, HIST_N = -1;
+  function histCat(merchant, type) {
+    var k = mKey(merchant); if (!k) return null;
+    if (!HIST || HIST_N !== S.tx.length) {
+      HIST = {}; HIST_N = S.tx.length; var weak = { other_out: 1, uncat: 1, transfer_out: 1, other_in: 1, uncat_in: 1, transfer_in: 1 };
+      S.tx.forEach(function (t) { if (!t.merchant || weak[t.cat] || t.type === 'transfer') return; var kk = mKey(t.merchant) + '|' + t.type; var h = HIST[kk] = HIST[kk] || {}; h[t.cat] = (h[t.cat] || 0) + 1 + (t.date > ymd(new Date(Date.now() - 180 * 864e5)) ? 1 : 0); });
+    }
+    var h = HIST[k + '|' + type]; if (!h) return null;
+    var best = Object.keys(h).sort(function (a, b) { return h[b] - h[a]; })[0];
+    return best && cat(best).type === type && S.cats.some(function (c) { return c.id === best; }) ? best : null;
+  }
+  function smartCat(merchant, type) {
+    if (type !== 'expense') return null; var m = ' ' + String(merchant || '').toLowerCase().replace(/[^a-z0-9&.' ]/g, ' ') + ' ';
+    for (var i = 0; i < SMART.length; i++) if (SMART[i][1].test(m) && S.cats.some(function (c) { return c.id === SMART[i][0] && !c.hidden; })) return SMART[i][0];
+    return null;
+  }
+  // Once: bank-synced expenses that landed in Other get sorted again with your rules, your past choices and the merchant words.
+  function recatSynced() {
+    if (S.recatVer === 1) return; var n = 0;
+    S.tx.forEach(function (t) {
+      if (t.type !== 'expense' || t.cat !== 'other_out' || t.userCat || !/^(bca|mandiri|paspor)/.test(t.src || '')) return;
+      var c = guessCat(t.merchant, 'expense'); if (c && c !== 'other_out') { t.cat = c; t.recat = 1; n++; }
+    });
+    S.recatVer = 1; if (n) { save(); setTimeout(function () { toast(n + ' bank transactions sorted into categories'); }, 1500); } else save();
+  }
   function guessCat(merchant, type) {
     var m = (merchant || '').toLowerCase();
     for (var i = 0; i < S.rules.length; i++) {
       var r = S.rules[i], c = cat(r.cat);
       if (r.kw && c.type === type && m.indexOf(r.kw.toLowerCase()) !== -1) return r.cat;
     }
+    var hc = histCat(merchant, type) || smartCat(merchant, type); if (hc) return hc;
     if (type === 'debt') return 'debt';
     if (type === 'income') return S.cats.some(function (c) { return c.id === 'transfer_in'; }) ? 'transfer_in' : (S.cats.filter(function (c) { return c.type === 'income'; })[0] || {}).id;
     return S.cats.some(function (c) { return c.id === 'other_out'; }) ? 'other_out' : (S.cats.filter(function (c) { return c.type === 'expense'; })[0] || {}).id;
@@ -2996,6 +3074,7 @@
     if (d.kind === 'plan') { var acc = d.plan.account ? ' · account ••' + String(d.plan.account).replace(/\D/g, '').slice(-4) : ''; return [{ ic: /wedding/i.test(d.name || d.match || '') ? 'wedding' : 'my_home', t: (d.name || 'Plan'), s: d.plan.months + ' months · ' + money(d.plan.parties.reduce(function (a, x) { return a + x.amt; }, 0), { rp: false }) + '/mo' + acc }]; }
     if (d.kind === 'clients') return d.list.map(function (c) { return { ic: 'sentaris', t: c.name, s: (c.kind === 'project' ? 'Project ' + money(c.total, { rp: false }) : 'Monthly ' + money(c.amount, { rp: false })) + (c.partner ? ' · ' + c.partner.pct + '% ' + c.partner.name : '') }; });
     if (d.kind === 'komisi') return [{ ic: 'komisi_out', t: 'Commission history', s: d.list.length + ' months' }];
+    if (d.kind === 'instpay') return [{ ic: 'my_home', t: (d.label || 'Installment') + ' payment', s: money(d.amount, { rp: false }) + ' · ' + fmtDate(d.date) }];
     if (d.kind === 'sale') return [{ ic: 'gold_inv', t: 'Sold ' + (d.label || 'asset'), s: 'Into ' + d.to + ' · ' + money(d.amount, { rp: false }) }];
     if (d.kind === 'owed') return [{ ic: 'debt_collection', t: 'Owed to me', s: d.list.length + ' records · ' + money(d.list.reduce(function (a, x) { return a + x.amount; }, 0), { rp: false }) }];
     if (d.rows) return [{ ic: 'reserve_transfer', t: d.name || 'Transactions', s: d.rows.length.toLocaleString('id-ID') + ' transactions' }];
@@ -3056,7 +3135,7 @@
   // Money owed to me, added from a private code (no wallet change: just records to collect).
   function seedApply(d) {
     if (d.kind === 'multi') { (d.items || []).forEach(function (x, i) { if (x.kind === 'plan') planImport(x, i < d.items.length - 1); else seedApply(x); }); return; }
-    if (d.kind === 'clients') clientsImport(d); else if (d.kind === 'plan') planImport(d); else if (d.kind === 'komisi') kmImportPreview(d.list); else if (d.kind === 'owed') owedImportPreview(d.list); else if (d.kind === 'sale') saleImport(d); else mlPreview(d.rows, d.name, d.balances || {});
+    if (d.kind === 'clients') clientsImport(d); else if (d.kind === 'plan') planImport(d); else if (d.kind === 'komisi') kmImportPreview(d.list); else if (d.kind === 'owed') owedImportPreview(d.list); else if (d.kind === 'sale') saleImport(d); else if (d.kind === 'instpay') instPayImport(d); else mlPreview(d.rows, d.name, d.balances || {});
   }
   function planImport(d, quiet) {
     var p = (S.inst || []).filter(function (x) { return x.id === d.instId; })[0] || (d.match ? (S.inst || []).filter(function (x) { return new RegExp(d.match, 'i').test(x.name); })[0] : null);
@@ -3070,6 +3149,33 @@
     }
     p.plan = np; p.monthly = per; p.total = per * np.months;
     save(); renderAll(); if (quiet) return; toast('Plans added ✓'); setTimeout(function () { if (S.inst.length > 1) instSheet(); else instDetail(p); }, 300);
+  }
+  // Installment paid outside Apex (e.g. a BCA app transfer, which sends no email): record it on the installment and take it out of the wallet once.
+  function instPayImport(d) {
+    var rx = new RegExp(d.match, 'i'), p = (S.inst || []).filter(function (x) { return rx.test(x.name); })[0];
+    if (!p) { toast('Could not find ' + (d.label || 'the installment')); return; }
+    var w = S.wallets.filter(function (x) { return new RegExp(d.wallet, 'i').test(x.name); })[0] || S.wallets[0];
+    var done = (p.pays || []).some(function (x) { return x.key === d.key; }) || S.tx.some(function (t) { return t.seedKey === d.key; });
+    var d0 = new Date(d.date).getTime();
+    var dup = S.tx.filter(function (t) { return t.amount === d.amount && !flowIn(t) && t.type !== 'transfer' && Math.abs(new Date(t.date).getTime() - d0) <= 3 * 864e5; })[0];
+    var pl = p.plan, mk = d.date.slice(0, 7), party = null;
+    if (pl) { var t0 = (pl.ticks || {})[mk] || {}; party = pl.parties.filter(function (pa) { return pa.amt === d.amount && !t0[pa.k]; })[0] || null; }
+    openSheet('<h3>' + esc(p.name) + '</h3><div class="kt-hero"><small>Paid ' + fmtDate(d.date) + (d.to ? ' · to ' + esc(d.to) : '') + '</small><b>' + money(d.amount) + '</b></div>' +
+      '<div class="card list-card"><div class="ml-row"><span class="grow"><b>Installment</b><span class="sub">' + (party ? 'Ticks ' + esc(party.name) + ' for ' + monthName(mk) : 'Added as a payment') + '</span></span><span class="cd-ok">✓</span></div>' +
+      (dup ? '<div class="ml-row"><span class="grow"><b>Already in ' + esc(wallet(dup.wallet).name) + '</b><span class="sub">' + fmtDate(dup.date) + ' · ' + esc(dup.merchant || dup.note || cat(dup.cat).name) + ' · not taken out again</span></span></div>'
+        : '<label class="set-row plain"><span class="grow"><b>Take it out of ' + esc(w.name) + '</b><span class="sub">As a MY HOME expense</span></span><input type="checkbox" class="switch" id="ipTx" checked></label>') + '</div>' +
+      (done ? '<p class="muted" style="text-align:center">Already added ✓</p>' : '<button class="btn primary block" id="ipGo" style="margin-top:12px">Add payment</button>'),
+      function (r) {
+        var b = r.querySelector('#ipGo'); if (!b) return;
+        b.onclick = function () {
+          if (party) { pl.ticks = pl.ticks || {}; (pl.ticks[mk] = pl.ticks[mk] || {})[party.k] = Date.now(); }
+          else (p.pays = p.pays || []).push({ id: uid(), amount: d.amount, date: d.date, key: d.key });
+          var tx = r.querySelector('#ipTx');
+          if (!dup && tx && tx.checked) { var t = addTx({ type: 'expense', cat: cat(d.cat).id === d.cat ? d.cat : 'my_home', amount: d.amount, wallet: w.id, date: d.date, time: d.time || '', merchant: d.to || '', note: d.note || p.name, src: 'code' }); t.seedKey = d.key; }
+          else if (dup) dup.seedKey = dup.seedKey || d.key;
+          haptic(); save(); closeSheet(); renderAll(); toast(p.name + ' payment added ✓');
+        };
+      });
   }
   // Asset sold (e.g. gold buyback): money moves into a cash wallet, the asset wallet goes to 0 and is hidden, the loss/gain is accepted.
   function saleImport(d) {
@@ -5136,7 +5242,7 @@
     var M = { komisi: 'komisi_out', world: 'giving', business: 'bi', installments: 'my_home', insights: 'investment', upcoming: 'debt_collection', goals: 'bybit', bills: 'streaming', allocation: 'stocks', wallets: 'w_cash', cashflow: 'ajaib_essa', spending: 'shopping', month: 'fun_money', recent: 'uncat' };
     document.querySelectorAll('#homeSecs .sec').forEach(function (sec) { var k = M[sec.dataset.sec], h = sec.querySelector('.section-h > span, .card-h > h2, .card-h2 > h2, .cf-head > h2'); if (k && h && !h.querySelector('.h-3d')) h.insertAdjacentHTML('afterbegin', '<span class="h-3d">' + sprite(k) + '</span>'); });
   }
-  load(); fixBilliard(); zeroStart(); ensureTrip(); ensurePaspor(); ownerWallets(); walletIcons(); defBiz(); linkBiz(); hurLink(); hideOldCats(); if (S.wHideVer !== 1) { S.wHideVer = 1; S.wallets.forEach(function (w) { if (/^(ajaib|stocks|gold puter)$/i.test(String(w.name).trim())) w.hidden = true; }); } if (!S.inst) S.inst = [{ id: 'rumah', name: 'RUMAH NOAH', sp: 'my_home', total: 0, monthly: 0, dueDay: 1, pays: [] }, { id: 'wedding', name: 'WEDDING AND ENGAGEMENT', sp: 'wedding', total: 0, monthly: 0, dueDay: 1, pays: [] }]; addKomisi(); useGenerated(); postRecurring(); save(); importFromHash(); bind(); bindFeatures(); bindPremium(); walletSel = homeWalletId(); renderAll(); applyHome(); secIcons(); setCloudStatus();
+  load(); fixBilliard(); zeroStart(); ensureTrip(); ensurePaspor(); recatSynced(); ownerWallets(); walletIcons(); defBiz(); linkBiz(); hurLink(); hideOldCats(); if (S.wHideVer !== 1) { S.wHideVer = 1; S.wallets.forEach(function (w) { if (/^(ajaib|stocks|gold puter)$/i.test(String(w.name).trim())) w.hidden = true; }); } if (!S.inst) S.inst = [{ id: 'rumah', name: 'RUMAH NOAH', sp: 'my_home', total: 0, monthly: 0, dueDay: 1, pays: [] }, { id: 'wedding', name: 'WEDDING AND ENGAGEMENT', sp: 'wedding', total: 0, monthly: 0, dueDay: 1, pays: [] }]; addKomisi(); useGenerated(); postRecurring(); save(); importFromHash(); bind(); bindFeatures(); bindPremium(); walletSel = homeWalletId(); renderAll(); applyHome(); secIcons(); setCloudStatus();
   $('hInsights').addEventListener('click', function (e) { if (e.target.closest('[data-wrap]')) { haptic(); openWrapped(new Date()); } });
   setTimeout(mlSeedFromHash, 1500);
   $('mlCode').onclick = function () { haptic(); mlSeedPrompt(); }; $('codeBtn').onclick = function () { haptic(); codeSheet(); }; setTimeout(function () { mountEarth(document.querySelector('.tile-earth .earth'), 0.012, false); }, 600);

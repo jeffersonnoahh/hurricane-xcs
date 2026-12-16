@@ -78,7 +78,7 @@
   function isAdmin() { try { return !!adminUnlocked; } catch (e) { return false; } }
   // dashboard mana: '' = Hurricane (root), 'maria', 'calvin'
   function org() { try { return typeof W.DATA_NS === 'string' ? W.DATA_NS : ''; } catch (e) { return ''; } }
-  var ORG_LEAD = { maria: 'Maria', calvin: 'Calvin' };
+  var ORG_LEAD = { maria: 'Maria', calvin: 'Calvin', reagan: 'Reagan', samuel: 'Samuel', williamvivi: 'William & Vivi' };
   function dbRef(p) { return W.db && W.db.ref ? W.db.ref(p) : null; }
 
   /* ── siapa (diingat per HP) & apakah form baru aktif ─────────────── */
@@ -102,6 +102,8 @@
   // channel marketplace (Tokopedia/Shopee/TikTok…) tidak punya WA customer → 4 digit WA opsional
   function isCh(sp) {
     if (/shopee|tokopedia|tiktok|lazada|blibli/i.test(String(sp || ''))) return true;
+    // seluruh anggota tim marketplace juga (mis. "TEAM TIKTOK LIVE", 2026-12-02: host live input order sendiri)
+    if (/shopee|tokopedia|tiktok|lazada|blibli/i.test(teamOf(sp))) return true;
     try { return !!(W.HX && HX.isChannel && HX.isChannel(sp)); } catch (e) { return false; }
   }
   function teamOf(sp) {
