@@ -185,6 +185,8 @@
     // Paspor payments already logged go to RESERVE too
     S.tx.forEach(function (t) { if (t.src === 'bca' && /3632$/.test(t.srcAcct || '')) t.wallet = row.wallet; });
   }
+  // Trip currency from the trip name: Shanghai/China = CNY, Japan = JPY.
+  function tripCur(tr) { var n = (tr && tr.name) || ''; return /shanghai|china|beijing|shenzhen|guangzhou|hangzhou|chengdu/i.test(n) ? 'CNY' : /japan|tokyo|osaka|kyoto/i.test(n) ? 'JPY' : (tr && tr.cur) || 'JPY'; }
   function tripCatFor(date, type) { var tr = S.settings && S.settings.trip; return tr && tr.on && tr.cat && type === 'expense' && date >= tr.from && date <= tr.to && S.cats.some(function (c) { return c.id === tr.cat; }) ? tr.cat : null; }
   // Wallet for Mandiri emails: chosen in Account, else Personal Expense.
   function mandiriWalletId() {
@@ -1236,7 +1238,7 @@
     $('startFromLine').textContent = s.startFrom ? 'Tracking BCA emails since ' + new Date(s.startFrom).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '';
     $('sWallet').innerHTML = S.wallets.map(function (w) { return '<option value="' + esc(w.id) + '">' + esc(w.icon + ' ' + w.name) + '</option>'; }).join('');
     $('sWallet').value = s.bcaWallet;
-    if ($('tripRate')) $('tripRate').value = ((S.settings.cardRate || {}).JPY || '').toString().replace('.', ',');
+    if ($('tripRate')) { var tcu = tripCur(S.settings.trip); $('tripRate').value = ((S.settings.cardRate || {})[tcu] || '').toString().replace('.', ','); $('tripRate').placeholder = tcu === 'CNY' ? 'empty = live rate' : '116,76'; if ($('tripRateL')) $('tripRateL').textContent = 'BCA rate for ' + (tcu === 'CNY' ? 'yuan (Rp per 1 CNY)' : 'yen (Rp per 1 JPY)'); }
     var trp = S.settings.trip || {}; if ($('tripOn')) { $('tripOn').checked = !!trp.on; $('tripName').value = trp.name || ''; $('tripFrom').value = trp.from || ''; $('tripTo').value = trp.to || ''; }
     $('sMWallet').innerHTML = $('sWallet').innerHTML; $('sMWallet').value = mandiriWalletId() || s.bcaWallet;
     ensureAccounts();
@@ -3630,7 +3632,7 @@
       if ($('tripOn')) { var oldT = S.settings.trip || {}, nt = { on: $('tripOn').checked, name: $('tripName').value.trim(), from: $('tripFrom').value, to: $('tripTo').value };
         if (nt.on && (!nt.name || !nt.from || !nt.to || nt.to < nt.from)) { toast('Trip needs a name and valid dates'); return false; }
         var rv = String($('tripRate') ? $('tripRate').value : '').trim(), rr = parseFloat(rv.indexOf(',') !== -1 ? rv.replace(/\./g, '').replace(',', '.') : rv);
-        if (rr > 0) { S.settings.cardRate = S.settings.cardRate || {}; if (S.settings.cardRate.JPY !== rr) { S.settings.cardRate.JPY = rr; var nn = applyCardRate('JPY'); if (nn) toast(nn + ' yen payment' + (nn > 1 ? 's' : '') + ' re-priced'); } }
+        var rc = tripCur(nt); if (rr > 0) { S.settings.cardRate = S.settings.cardRate || {}; if (S.settings.cardRate[rc] !== rr) { S.settings.cardRate[rc] = rr; var nn = applyCardRate(rc); if (nn) toast(nn + ' ' + rc + ' payment' + (nn > 1 ? 's' : '') + ' re-priced'); } }
         nt.moved = oldT.name === nt.name && oldT.from === nt.from && oldT.to === nt.to ? oldT.moved : 0; S.settings.trip = nt; ensureTrip(); }
       // Turning live sync back on: only take BCA emails from now on (older history is already imported), so nothing doubles.
       if (!wasOn && S.settings.autoSync) { S.settings.startFrom = Date.now(); S.settings.lastSync = Date.now(); }
@@ -5103,7 +5105,9 @@
 
   // 5. Trip passport: every trip payment becomes a stamp, Tokyo areas light up.
   var AREAS = [['SHIBUYA', 46, 62], ['HARAJUKU', 40, 50], ['SHINJUKU', 34, 36], ['GINZA', 70, 58], ['ASAKUSA', 76, 22], ['AKIHABARA', 66, 34], ['ROPPONGI', 56, 66], ['UENO', 70, 18], ['IKEBUKURO', 38, 14], ['ODAIBA', 80, 82], ['TOKYO', 64, 48], ['KYOTO', 18, 88], ['OSAKA', 10, 92]];
-  function tripTx() { var tr = S.settings.trip; if (!tr || !tr.cat) return []; return S.tx.filter(function (t) { return t.cat === tr.cat && t.type === 'expense'; }).sort(function (a, b) { return (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')); }); }
+  var AREAS_SH = [['HONGQIAO', 8, 48, '虹桥'], ['JING AN', 38, 36, '静安'], ['FRENCH CONCESSION', 34, 56, '武康|衡山|新华'], ['XUJIAHUI', 26, 72, '徐家汇|徐汇'], ['XINTIANDI', 50, 58, '新天地'], ['PEOPLE SQUARE', 50, 42, '人民广场'], ['NANJING ROAD', 56, 32, '南京'], ['THE BUND', 66, 40, '外滩|BUND'], ['YU GARDEN', 62, 54, '豫园|YUYUAN'], ['TIANZIFANG', 42, 68, '田子坊'], ['LUJIAZUI', 76, 34, '陆家嘴'], ['PUDONG', 84, 56, '浦东'], ['DISNEY', 88, 82, '迪士尼'], ['ZHUJIAJIAO', 6, 86, '朱家角']];
+  function tripAreas() { return tripCur(S.settings.trip) === 'CNY' ? AREAS_SH : AREAS; }
+  function tripTx() { var tr = S.settings.trip; if (!tr || !tr.cat) return []; var end = new Date(tr.to + 'T00:00:00'); end.setDate(end.getDate() + 10); end = ymd(end); return S.tx.filter(function (t) { return t.cat === tr.cat && t.type === 'expense' && (!tr.from || (t.date >= tr.from && t.date <= end)); }).sort(function (a, b) { return (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')); }); }
   function tripActive() { var tr = S.settings.trip; if (!tr || !tr.on || !tr.from) return false; var td = today(), end = new Date(tr.to + 'T00:00:00'); end.setDate(end.getDate() + 10); return td >= tr.from && td <= ymd(end); }
   function renderTripCard() {
     var el = $('hTrip'), sec = el && el.closest('.sec'); if (!el) return;
@@ -5112,16 +5116,16 @@
     el.innerHTML = '<div class="pp-mini"><div class="pp-emb">✈</div><div class="grow"><small>' + esc(tr.name).toUpperCase() + ' · PASSPORT</small><b>' + L.length + ' stamp' + (L.length === 1 ? '' : 's') + '</b><span>Day ' + Math.min(dn, days) + ' of ' + days + ' · ' + money(tot, { rp: false }) + ' spent</span></div><div class="pp-mini-st">' + L.slice(-3).map(function (t, i) { return '<i style="--r:' + ((i - 1) * 9) + 'deg;--c:' + VZ_COL[(i + 2) % VZ_COL.length] + '">' + esc((t.merchant || '').slice(0, 1)) + '</i>'; }).join('') + '</div></div>';
   }
   function passportSheet() {
-    var tr = S.settings.trip; if (!tr) return; var L = tripTx(), tot = L.reduce(function (a, t) { return a + t.amount; }, 0), yen = L.reduce(function (a, t) { return a + (t.fx && t.fx.cur === 'JPY' ? t.fx.amt : 0); }, 0);
-    var seen = {}; L.forEach(function (t) { var mm = (t.merchant || '').toUpperCase(); AREAS.forEach(function (a) { if (mm.indexOf(a[0]) !== -1 || (a[0] === 'HARAJUKU' && /HARAJU/.test(mm))) seen[a[0]] = (seen[a[0]] || 0) + 1; }); });
+    var tr = S.settings.trip; if (!tr) return; var L = tripTx(), tot = L.reduce(function (a, t) { return a + t.amount; }, 0), cur = tripCur(tr), yen = L.reduce(function (a, t) { return a + (t.fx && t.fx.cur === cur ? t.fx.amt : 0); }, 0), AR = tripAreas();
+    var seen = {}; L.forEach(function (t) { var mm = (t.merchant || '').toUpperCase(); AR.forEach(function (a) { if (mm.indexOf(a[0]) !== -1 || mm.replace(/[^A-Z]/g, '').indexOf(a[0].replace(/[^A-Z]/g, '')) !== -1 || (a[3] && new RegExp(a[3]).test(mm)) || (a[0] === 'HARAJUKU' && /HARAJU/.test(mm))) seen[a[0]] = (seen[a[0]] || 0) + 1; }); });
     var inks = ['#c0392b', '#1f4e9c', '#127a5a', '#7b3fa0', '#b5651d', '#0f6b7a'];
     var stamps = L.map(function (t, i) {
       var ink = inks[i % inks.length], shape = ['round', 'rect', 'oval'][i % 3], rot = ((i * 37) % 21) - 10, d = new Date(t.date + 'T00:00:00');
-      return '<button type="button" class="stamp ' + shape + '" data-tx="' + esc(t.id) + '" style="--ink:' + ink + ';--rot:' + rot + 'deg;--i:' + i + '"><small>' + d.getDate() + ' ' + MONTHS[d.getMonth()].slice(0, 3).toUpperCase() + '</small><b>' + esc((t.merchant || cat(t.cat).name).slice(0, 18)) + '</b><em>' + (t.fx ? (t.fx.cur === 'JPY' ? '¥' : t.fx.cur + ' ') + t.fx.amt.toLocaleString('id-ID') : money(t.amount, { rp: true })) + '</em></button>';
+      return '<button type="button" class="stamp ' + shape + '" data-tx="' + esc(t.id) + '" style="--ink:' + ink + ';--rot:' + rot + 'deg;--i:' + i + '"><small>' + d.getDate() + ' ' + MONTHS[d.getMonth()].slice(0, 3).toUpperCase() + '</small><b>' + esc((t.merchant || cat(t.cat).name).slice(0, 18)) + '</b><em>' + (t.fx ? (t.fx.cur === 'JPY' || t.fx.cur === 'CNY' ? '¥' : t.fx.cur + ' ') + t.fx.amt.toLocaleString('id-ID') : money(t.amount, { rp: true })) + '</em></button>';
     }).join('');
-    var map = '<div class="pp-map">' + AREAS.map(function (a) { return '<span class="' + (seen[a[0]] ? 'on' : '') + '" style="left:' + a[1] + '%;top:' + a[2] + '%"><i></i>' + a[0].charAt(0) + a[0].slice(1).toLowerCase() + (seen[a[0]] ? ' · ' + seen[a[0]] : '') + '</span>'; }).join('') + '</div>';
+    var map = '<div class="pp-map">' + AR.map(function (a) { return '<span class="' + (seen[a[0]] ? 'on' : '') + '" style="left:' + a[1] + '%;top:' + a[2] + '%"><i></i>' + a[0].charAt(0) + a[0].slice(1).toLowerCase() + (seen[a[0]] ? ' · ' + seen[a[0]] : '') + '</span>'; }).join('') + '</div>';
     openSheet('<div class="pp"><div class="pp-cover"><div class="pp-emb big">✈</div><small>TRAVEL PASSPORT</small><b>' + esc(tr.name).toUpperCase() + '</b><span>' + fmtDate(tr.from) + ' – ' + fmtDate(tr.to) + '</span></div>' +
-      '<div class="dd-stats"><div><small>Stamps</small><b>' + L.length + '</b></div><div><small>Spent</small><b>' + money(tot, { rp: false }) + '</b></div><div><small>Yen</small><b>¥' + yen.toLocaleString('id-ID') + '</b></div></div>' +
+      '<div class="dd-stats"><div><small>Stamps</small><b>' + L.length + '</b></div><div><small>Spent</small><b>' + money(tot, { rp: false }) + '</b></div><div><small>' + (cur === 'CNY' ? 'Yuan' : 'Yen') + '</small><b>¥' + yen.toLocaleString('id-ID') + '</b></div></div>' +
       '<div class="sheet-sec">Where you went</div>' + map + '<div class="sheet-sec">Stamps</div><div class="pp-page">' + (stamps || '<p class="muted small" style="text-align:center">Your first payment here becomes your first stamp.</p>') + '</div></div>',
       function (r) { sfx('sparkle'); r.querySelector('.pp-page').addEventListener('click', function (e) { var b = e.target.closest('[data-tx]'); if (!b) return; haptic(); var t = S.tx.filter(function (x) { return x.id === b.dataset.tx; })[0]; if (t) txSheet(t); }); });
   }
